@@ -26,12 +26,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Require Expo automation token
+      - name: Require signing key
         env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [[ -z "$EXPO_TOKEN" ]]; then
-            echo "Add an EXPO_TOKEN repository secret with access to the inbox-zero/argo Expo project." >&2
+          if [[ -z "$ANDROID_KEYSTORE" || -z "$ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "Add ANDROID_KEYSTORE (base64 keystore) and ANDROID_KEYSTORE_PASSWORD repository secrets." >&2
             exit 1
           fi
 
@@ -39,50 +40,35 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-      - name: Set up Expo
-        uses: expo/expo-github-action@eab7a230208c952974db8c3245cfd78402c7b385 # v9
-        with:
-          eas-version: latest
-          packager: pnpm
-          token: ${{ secrets.EXPO_TOKEN }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Verify mobile project
         run: pnpm --filter @argo/mobile check
 
-      # Without Firebase config the APK never registers for push, and an OTA update can't add it.
-      - name: Require Firebase config
-        working-directory: apps/mobile
-        run: |
-          set -euo pipefail
-          vars="$(eas env:list production --format short)"
-          if ! grep -q '^GOOGLE_SERVICES_JSON=' <<< "$vars"; then
-            echo "Set the GOOGLE_SERVICES_JSON file variable in the EAS production environment (see docs/mobile-release.md)." >&2
-            exit 1
-          fi
-
-      # EAS signs with the project's managed Android keystore and bakes in the production update
-      # channel, so installed APKs receive the same OTA updates as store builds.
-      - name: Build APK on EAS
+      # Built on the runner with Gradle, so no Expo account is needed. Over-the-air updates are
+      # off: the configured update URL belongs to another Expo project.
+      - name: Build APK
         id: build
         working-directory: apps/mobile
+        env:
+          EXPO_PUBLIC_API_URL: https://argoai.top
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          eas build --platform android --profile android-apk --non-interactive --wait --json > "$RUNNER_TEMP/build.json"
-          url="$(jq -r '.[0].artifacts.applicationArchiveUrl // .[0].artifacts.buildUrl' "$RUNNER_TEMP/build.json")"
-          version="$(jq -r '.[0].appVersion' "$RUNNER_TEMP/build.json")"
-          version_code="$(jq -r '.[0].appBuildVersion' "$RUNNER_TEMP/build.json")"
-          if [[ -z "$url" || "$url" == "null" || "$url" != https://* ]]; then
-            echo "EAS did not return an APK download URL." >&2
-            exit 1
-          fi
-          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/argo.apk" "$url"
-          if [[ "$(head -c 2 "$RUNNER_TEMP/argo.apk")" != "PK" ]]; then
-            echo "The downloaded artifact is not an APK." >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          jq '.expo.updates = {"enabled": false}' app.json > "$RUNNER_TEMP/app.json" && mv "$RUNNER_TEMP/app.json" app.json
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          pnpm exec expo prebuild --platform android --clean --no-install
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$tools/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.keystore" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --ks-key-alias argo --key-pass env:ANDROID_KEYSTORE_PASSWORD --out "$RUNNER_TEMP/argo.apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "$RUNNER_TEMP/argo.apk"
+          rm -f "$RUNNER_TEMP/release.keystore"
+          echo "version=$(jq -r .expo.version app.json)" >> "$GITHUB_OUTPUT"
+          echo "version_code=$(jq -r .expo.android.versionCode app.json)" >> "$GITHUB_OUTPUT"
 
       # One rolling release keeps a stable download URL:
       # https://github.com/<owner>/<repo>/releases/download/android/argo.apk
@@ -105,7 +91,7 @@ jobs:
             gh release create "$RELEASE_TAG" "$RUNNER_TEMP/argo.apk" \
               --target "$GITHUB_SHA" \
               --title "$title" \
-              --notes "Install argo.apk on your Android phone. It updates itself over the air." \
+              --notes "Install argo.apk on your Android phone." \
               --latest=false
             exit 0
           fi
