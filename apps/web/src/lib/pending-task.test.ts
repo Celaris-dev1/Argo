@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { capturePendingTask, takePendingTask } from "./pending-task";
+import { capturePendingTask, peekPendingTask, takePendingTask } from "./pending-task";
 
 describe("pending homepage task", () => {
   afterEach(() => {
@@ -20,5 +20,14 @@ describe("pending homepage task", () => {
     history.replaceState(null, "", "/sign-in");
     capturePendingTask();
     expect(takePendingTask()).toBeUndefined();
+  });
+
+  it("peeks without forgetting, for a returning user's composer", () => {
+    history.replaceState(null, "", "/?task=Track%20my%20parcel");
+    capturePendingTask();
+    expect(peekPendingTask()).toBe("Track my parcel");
+    expect(peekPendingTask()).toBe("Track my parcel");
+    expect(takePendingTask()).toBe("Track my parcel");
+    expect(peekPendingTask()).toBeUndefined();
   });
 });
