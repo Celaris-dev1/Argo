@@ -27,13 +27,16 @@ describe("Android APK release workflow", () => {
     }
   });
 
-  it("builds a production-channel APK and never takes the desktop updater's latest release", () => {
+  it("builds a signed APK against the hosted API and never takes the desktop updater's latest release", () => {
     expect(easConfig.build["android-apk"]).toEqual({
       extends: "production",
       android: { buildType: "apk" },
       environment: "production",
     });
-    expect(workflow).toContain("--profile android-apk");
+    expect(workflow).toContain("./gradlew assembleRelease");
+    expect(workflow).toContain('.expo.updates = {"enabled": false}');
+    expect(workflow).toContain("apksigner\" verify");
+    expect(workflow).toContain("EXPO_PUBLIC_API_URL: https://");
     expect(workflow).toContain("--latest=false");
     expect(workflow).not.toContain("gh release delete");
     expect(readFileSync(path.resolve(import.meta.dirname, "../app.config.ts"), "utf8")).toContain(
