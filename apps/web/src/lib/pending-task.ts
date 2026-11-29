@@ -12,6 +12,15 @@ export function capturePendingTask(location: Location = window.location): void {
   history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
+/** Returns the saved job without forgetting it. */
+export function peekPendingTask(): string | undefined {
+  try {
+    return localStorage.getItem(KEY)?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Returns the saved job once and forgets it. */
 export function takePendingTask(): string | undefined {
   try {

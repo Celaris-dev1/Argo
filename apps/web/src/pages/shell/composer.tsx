@@ -38,6 +38,7 @@ import {
   writeComposerDraft,
 } from "../../lib/composer-draft";
 import { isFileDrag, isFilePaste } from "../../lib/pending-attachments";
+import { peekPendingTask, takePendingTask } from "../../lib/pending-task";
 import { ComposerReplyPreview } from "./chat-context";
 import type { PendingAttachment } from "./chat-shared";
 import { previewMessageText } from "./chat-shared";
@@ -133,10 +134,16 @@ export const Composer = memo(function Composer({
   enterToSend: boolean;
 }) {
   const { t } = useLingui();
+  // A job typed on the homepage that no new bot took (the account already had bots) starts
+  // here as a draft, so a returning user only has to press send.
   const [composition, setComposition] = useState(() => ({
-    text: readComposerDraft(draftKey),
+    text: readComposerDraft(draftKey) || peekPendingTask() || "",
     bindings: readComposerDraftBindings(draftKey),
   }));
+  useEffect(() => {
+    if (composition.text && composition.text === peekPendingTask()) takePendingTask();
+    // Runs once: the saved job is claimed by the first composer that shows it.
+  }, []);
   const draft = composition.text;
   const mentionBindings = composition.bindings;
   const compositionRef = useRef(composition);

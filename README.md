@@ -16,7 +16,7 @@ and computer provider, or run the complete stack locally.
 It is an open source, self-hosted alternative to Grok Bot, Meta Muse, OpenAI Dots, Instinct,
 OpenClaw, Hermes Agent, and Claude Duet.
 
-Argo is in beta. The hosted version at [argoai.top](https://argoai.top) is free forever on Scout, uncensored models included: 25M tokens a day, plus 100M a day on other models.
+Argo is in beta. The hosted version at [argoai.top](https://argoai.top) is free forever on Scout, with Grok 4.7 and uncensored models included: 10M tokens a day on uncensored models and 25M on the others.
 
 Run it yourself with Docker:
 
