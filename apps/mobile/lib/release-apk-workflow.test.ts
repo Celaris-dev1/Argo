@@ -35,7 +35,7 @@ describe("Android APK release workflow", () => {
     });
     expect(workflow).toContain("./gradlew assembleRelease");
     expect(workflow).toContain('.expo.updates = {"enabled": false}');
-    expect(workflow).toContain("apksigner\" verify");
+    expect(workflow).toContain('apksigner" verify');
     expect(workflow).toContain("EXPO_PUBLIC_API_URL: https://");
     expect(workflow).toContain("--latest=false");
     expect(workflow).not.toContain("gh release delete");
