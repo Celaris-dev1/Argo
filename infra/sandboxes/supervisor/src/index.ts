@@ -64,6 +64,13 @@ import {
 } from "./computer-spec.js";
 import { EgressNotEnforced, verifyRestrictedEgress } from "./egress-probe.js";
 import { assertComputerHomeWritable } from "./home-ownership.js";
+import {
+  checkHomeStorage,
+  forgetHomeStorage,
+  homeStorageRefusal,
+  isCleanupCommand,
+  parseDuMb,
+} from "./home-storage.js";
 import { checkHostMemory, memoryRefusal } from "./memory-gate.js";
 import type { ScreenAssignment } from "./supervisor-logic.js";
 import {
@@ -482,6 +489,18 @@ app.post("/computers/:id/exec", async (c) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return c.json({ stdout: "", stderr: message, code: 1 }, 200);
+  }
+  if (isCleanupCommand(body.argv)) {
+    forgetHomeStorage(id);
+  } else {
+    const storage = await checkHomeStorage(id, async () =>
+      parseDuMb(
+        (await runContainerCommand(container, ["du", "-sxm", "/home/argo"], { timeoutMs: 20_000 }))
+          .stdout,
+      ),
+    );
+    if (!storage.ok)
+      return c.json({ stdout: "", stderr: homeStorageRefusal(storage), code: 1 }, 200);
   }
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
