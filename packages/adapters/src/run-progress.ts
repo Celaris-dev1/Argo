@@ -171,6 +171,7 @@ export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard
   reply.redactor.skip();
   const promotes = runPromotesMidTurnNarration(run.trigger);
   if (
+    !isCommandEcho(text) &&
     text.length <= USER_PROGRESS_MESSAGE_MAX_LENGTH &&
     (canPublishDurableNarration(ctx) || (beforeConnectCard && promotes))
   ) {
@@ -196,6 +197,16 @@ export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard
     reply.messageSegments = noteLastToolStep(reply.messageSegments, text);
   }
   return text;
+}
+
+/**
+ * A bot line that only announces a command ("Running: npm test", a lone code span or block).
+ * It goes in the step list, which the person can open, instead of the chat as a message.
+ */
+export function isCommandEcho(text: string): boolean {
+  const line = text.trim();
+  if (/^(running|executing|command)( on your computer)?\s*:/i.test(line)) return true;
+  return /^(`[^`\n]+`|```[\s\S]*```)$/.test(line);
 }
 
 /**

@@ -60,7 +60,7 @@ jobs:
           jq '.expo.updates = {"enabled": false}' app.json > "$RUNNER_TEMP/app.json" && mv "$RUNNER_TEMP/app.json" app.json
           export JAVA_HOME="$JAVA_HOME_17_X64"
           pnpm exec expo prebuild --platform android --clean --no-install
-          (cd android && ./gradlew assembleRelease --no-daemon --parallel -PreactNativeArchitectures=arm64-v8a)
+          (cd android && ./gradlew assembleRelease --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx4g -PreactNativeArchitectures=arm64-v8a)
           echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           "$tools/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/aligned.apk"
