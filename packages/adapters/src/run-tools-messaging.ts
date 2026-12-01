@@ -11,8 +11,8 @@ import { publishMessage } from "./run-messages.js";
 import {
   canPublishDurableProgress,
   flushProgress,
-  nextProgressNonce,
   isCommandEcho,
+  nextProgressNonce,
   publishMidTurnNarration,
   showNarrationStatus,
 } from "./run-progress.js";
