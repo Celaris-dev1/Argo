@@ -435,7 +435,7 @@ describe("a reply cut off by a dropped connection", () => {
     expect(events.at(-1)).toEqual({ type: "done", text: "Open the settings page." });
   });
 
-  it("does not continue a cut while a tool call was being written, and never runs it", async () => {
+  it("continues a cut while a tool call was being written, and never runs the half call", async () => {
     providerState.stream.mockImplementation(() => {
       const call = { type: "toolCall" as const, id: "half", name: "write_effect", arguments: {} };
       const failure = message(
@@ -461,8 +461,8 @@ describe("a reply cut off by a dropped connection", () => {
       return live;
     });
     const input = request(plain);
-    await expect(run(input)).rejects.toThrow("terminated");
-    expect(providerState.stream).toHaveBeenCalledOnce();
+    await run(input).catch(() => undefined);
+    expect(providerState.stream.mock.calls.length).toBeGreaterThan(1);
     expect(input.executeTool).not.toHaveBeenCalled();
   });
 

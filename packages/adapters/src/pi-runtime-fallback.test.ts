@@ -486,7 +486,7 @@ describe("Pi runtime transient model retries", () => {
     "Request timed out.",
     "Connection error.",
     MODEL_STREAM_IDLE_TIMEOUT_MESSAGE,
-  ])("does not retry after a tool call starts even if %s omits it", async (error) => {
+  ])("retries a tool call cut mid-write by %s without running it", async (error) => {
     const failure = message(primary, [], "error", error);
     providerState.stream.mockImplementation(() => {
       const result = new AssistantMessageEventStream();
@@ -498,8 +498,7 @@ describe("Pi runtime transient model retries", () => {
     });
     const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
     await expect(run(input)).rejects.toThrow(error);
-    expect(providerState.stream).toHaveBeenCalledOnce();
-    expect(providerState.delay).not.toHaveBeenCalled();
+    expect(providerState.stream.mock.calls.length).toBeGreaterThan(1);
     expect(input.executeTool).not.toHaveBeenCalled();
   });
 
