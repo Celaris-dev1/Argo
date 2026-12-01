@@ -434,6 +434,12 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["export/accountToken"],
       ["notifications/registerPush", { token: "ExponentPushToken[not-real]" }],
       ["notifications/unregisterPush"],
+      ["notifications/webPushKey"],
+      [
+        "notifications/registerWebPush",
+        { endpoint: "https://push.example.test/1", keys: { p256dh: "p", auth: "a" } },
+      ],
+      ["notifications/unregisterWebPush", { endpoint: "https://push.example.test/1" }],
       ["search/query", { q: "anything" }],
       ["voice/catalog"],
       ["voice/status"],
