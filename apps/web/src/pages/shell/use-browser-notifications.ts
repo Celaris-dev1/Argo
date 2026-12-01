@@ -1,10 +1,11 @@
 import type { Bot, ProductEvent } from "@argo/contracts";
 import type { RefObject } from "react";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   deliverBrowserNotification as deliverNativeBrowserNotification,
   shouldNotifyBrowser,
 } from "../../lib/browser-notifications";
+import { subscribeWebPush } from "../../pwa/web-push";
 
 type PendingBrowserNotification = {
   event: Pick<ProductEvent, "id" | "type" | "threadId" | "botId" | "payload">;
@@ -17,6 +18,10 @@ type PendingBrowserNotification = {
 export function useBrowserNotifications(botsRef: RefObject<Bot[]>) {
   const notifiedBrowserEvents = useRef(new Set<string>());
   const pendingBrowserNotifications = useRef(new Map<string, PendingBrowserNotification>());
+  // Browsers that already allow notifications keep their Web Push subscription current.
+  useEffect(() => {
+    void subscribeWebPush();
+  }, []);
   const deliverBrowserNotification = useCallback((pending: PendingBrowserNotification): boolean => {
     const currentBot = botsRef.current.find((bot) => bot.id === pending.botId);
     if (!currentBot || typeof Notification === "undefined") return true;

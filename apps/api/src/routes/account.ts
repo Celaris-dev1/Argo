@@ -280,6 +280,20 @@ export function accountRoutes(ctx: RouterContext) {
         await deps.pushTokens.remove(context.actor.userId);
         return { ok: true as const };
       }),
+      webPushKey: authed.notifications.webPushKey.handler(async () => ({
+        publicKey: deps.webPush?.publicKey ?? null,
+      })),
+      registerWebPush: authed.notifications.registerWebPush.handler(async ({ context, input }) => {
+        if (!deps.webPush) throw new ORPCError("NOT_FOUND");
+        await deps.webPush.store.save(context.actor.userId, input);
+        return { ok: true as const };
+      }),
+      unregisterWebPush: authed.notifications.unregisterWebPush.handler(
+        async ({ context, input }) => {
+          await deps.webPush?.store.remove(context.actor.userId, input.endpoint);
+          return { ok: true as const };
+        },
+      ),
     },
     voice: {
       catalog: authed.voice.catalog.handler(async () =>

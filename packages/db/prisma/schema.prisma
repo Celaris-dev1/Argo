@@ -109,6 +109,7 @@ model User {
   createdTickets              Ticket[]                     @relation("TicketCreatorUser")
   ticketComments              TicketComment[]              @relation("TicketCommentAuthorUser")
   pushToken                   PushToken?
+  webPushSubscriptions        WebPushSubscription[]
   trustedLinkSites            TrustedLinkSite[]
   emailSends                  EmailSend[]
   signupSurvey                SignupSurvey?
@@ -162,6 +163,20 @@ model PushToken {
   updatedAt DateTime @updatedAt
 
   @@map("push_tokens")
+}
+
+/// Browser push subscriptions (Web Push protocol), one per browser profile. The endpoint and keys
+/// are a delivery capability, so they are stored encrypted; the digest finds a repeat subscription.
+model WebPushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ciphertext String
+  digest     String   @unique
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@map("web_push_subscriptions")
 }
 
 model EmailSend {

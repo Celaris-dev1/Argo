@@ -75,6 +75,7 @@ import {
   PipedreamConnector,
   PostgresRealtimeFanout,
   PrismaPushTokenStore,
+  PrismaWebPushStore,
   pipedreamConfigFromEnv,
   piSessionsRoot,
   RunJobPublisher,
@@ -95,6 +96,8 @@ import {
   userDeviceForwardSecret,
   userDeviceInternalAddress,
   verifyModelServesAgents,
+  WebPushSender,
+  webPushConfigFromEnv,
   withSecretPersistence,
 } from "@argo/adapters";
 import { createAuth, isBlockedAuthPath, loopbackTwinOrigins } from "@argo/auth";
@@ -513,12 +516,18 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
           sessionRoot: env.piSessionRecording ? piSessionsRoot(env.dataDir) : undefined,
         }));
   const pushTokens = new PrismaPushTokenStore(prisma, env.encryptionKey);
+  const webPushConfig = webPushConfigFromEnv(process.env);
+  const webPushStore = webPushConfig
+    ? new PrismaWebPushStore(prisma, env.encryptionKey)
+    : undefined;
   const notifications =
     notificationsOverride ??
     new ExpoPushProvider(pushTokens, {
       sessionExpiresAt: (sessionId) => pushSessionExpiresAt(prisma, sessionId),
       jobs,
       accessToken: env.expoAccessToken,
+      webPush:
+        webPushConfig && webPushStore ? new WebPushSender(webPushStore, webPushConfig) : undefined,
     });
   const auth = createAuth(prisma, {
     analytics,
@@ -752,6 +761,10 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     codexCatalog,
     prisma,
     pushTokens,
+    webPush:
+      webPushConfig && webPushStore
+        ? { store: webPushStore, publicKey: webPushConfig.publicKey }
+        : undefined,
     events,
     ticketChanges,
     boardEvents,

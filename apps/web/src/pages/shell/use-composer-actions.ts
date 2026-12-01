@@ -36,6 +36,7 @@ import {
   threadRunError,
 } from "../../lib/thread-events";
 import { errorText } from "../../lib/user-error";
+import { subscribeWebPush } from "../../pwa/web-push";
 import type { PendingAttachment } from "./chat-shared";
 import type { useShellNavigation } from "./use-shell-navigation";
 
@@ -340,7 +341,11 @@ export function useComposerActions({
         (groupTarget || botsRef.current.find((bot) => bot.id === botTarget)?.notifyOnFinish)
       ) {
         const permissionRequest = requestBrowserNotificationPermission();
-        if (permissionRequest) void permissionRequest.then(flushPendingBrowserNotifications);
+        if (permissionRequest)
+          void permissionRequest.then(() => {
+            flushPendingBrowserNotifications();
+            void subscribeWebPush();
+          });
       }
       const trimmed = plan.trimmed;
       sendingRef.current = true;
