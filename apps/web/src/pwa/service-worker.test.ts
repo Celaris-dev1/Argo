@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServiceWorkerScope } from "./service-worker.js";
-import { bypassesServiceWorker, installServiceWorker, SKIP_WAITING } from "./service-worker.js";
+import {
+  bypassesServiceWorker,
+  installPushHandlers,
+  installServiceWorker,
+  SKIP_WAITING,
+} from "./service-worker.js";
 
 const ORIGIN = "https://app.example.com";
 const CACHE = "argo-shell-current";
@@ -198,5 +203,46 @@ describe("service worker", () => {
     const pending = sw.fetch("/", "navigate");
     await vi.runAllTimersAsync();
     expect(await (await pending)!.text()).toBe("page");
+  });
+});
+
+describe("push notices", () => {
+  function pushScope(focused: boolean) {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const showNotification = vi.fn(async () => undefined);
+    const scope = {
+      clients: { matchAll: vi.fn(async () => [{ focused, focus: vi.fn() }]), openWindow: vi.fn() },
+      registration: { showNotification },
+      addEventListener: (type: string, listener: (event: unknown) => void) =>
+        listeners.set(type, listener),
+    } as unknown as ServiceWorkerScope;
+    installPushHandlers(scope);
+    const push = async (payload: unknown) => {
+      let pending: Promise<unknown> = Promise.resolve();
+      listeners.get("push")!({
+        data: { json: () => payload },
+        waitUntil: (promise: Promise<unknown>) => (pending = promise),
+      });
+      await pending;
+    };
+    return { push, showNotification };
+  }
+
+  it("shows a notice tagged with its thread while no window is focused", async () => {
+    const { push, showNotification } = pushScope(false);
+    await push({ title: "Done", body: "Report ready", threadId: "thread-1" });
+    expect(showNotification).toHaveBeenCalledWith("Done", {
+      body: "Report ready",
+      tag: "thread-1",
+    });
+  });
+
+  it("stays quiet while Argo is focused or the payload is malformed", async () => {
+    const focused = pushScope(true);
+    await focused.push({ title: "Done", body: "Report ready" });
+    const unfocused = pushScope(false);
+    await unfocused.push({ title: 3 });
+    expect(focused.showNotification).not.toHaveBeenCalled();
+    expect(unfocused.showNotification).not.toHaveBeenCalled();
   });
 });

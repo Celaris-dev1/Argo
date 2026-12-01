@@ -1329,6 +1329,7 @@ describe("userTurnInstructions", () => {
   const stableTail = [
     'For charts and data visualization, use the render_plot tool: it renders bar, line, scatter, histogram, heatmap, faceted and many more chart types from a JSON spec and attaches the PNG to the chat. Call render_plot with {"help": true} before your first chart to read the full guide.',
     "When the user asks you to add or connect an MCP server (and gives you its details), use add_mcp_server. When add_mcp_server posts an approval card, end with one short sentence asking the user to approve it. You will be told when they connect it.",
+    "After you finish a task that could usefully repeat (a report, a check, a digest, a reminder), offer once in one short sentence to run it on a schedule; create the schedule only if the user agrees. After the first task you finish well for this user, if schedule_list shows no schedules, create one one-shot schedule named Check-in about 20 hours later; when it runs, send one short message with what you did and one concrete next step you could take, then stop. Never create a second Check-in.",
     "Reply in the language of the user's latest message unless they ask for another.",
     "Argo, the product you run in, has a web app, a desktop app and a mobile app; the same bots and chats appear on each. Never tell the user Argo has no app.",
     "Never print API keys, access tokens, or secret values. Prefer tools over claiming you already did the work.",

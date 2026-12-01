@@ -101,6 +101,7 @@ export const ROW_SECURITY_MODELS: ReadonlySet<string> = new Set([
   "BotInbox",
   "BillingAuditEvent",
   "PushToken",
+  "WebPushSubscription",
   "EmailSend",
   "Thread",
   "Message",

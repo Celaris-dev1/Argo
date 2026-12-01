@@ -12,6 +12,7 @@ import { getLogger } from "@argo/logging";
 import { combineSignals } from "./connector-safety.js";
 import { credentialDigest } from "./credential-digest.js";
 import type { PushTokenStore } from "./push-token-store.js";
+import type { WebPushSender } from "./web-push.js";
 import { readBodyCapped, withAbort } from "./web-ssrf.js";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -126,6 +127,8 @@ export type ExpoPushOptions = {
   /** Sent as a bearer token when the Expo project enforces enhanced push security. */
   accessToken?: string;
   retryDelaysMs?: readonly number[];
+  /** Also notifies the browsers the account subscribed, when Web Push is configured. */
+  webPush?: WebPushSender;
 };
 
 export class ExpoPushProvider implements NotificationProvider {
@@ -133,6 +136,7 @@ export class ExpoPushProvider implements NotificationProvider {
   private readonly jobs?: JobPublisher;
   private readonly accessToken?: string;
   private readonly retryDelaysMs: readonly number[];
+  private readonly webPush?: WebPushSender;
 
   constructor(
     private readonly tokens: PushTokenStore,
@@ -142,6 +146,7 @@ export class ExpoPushProvider implements NotificationProvider {
     this.jobs = options.jobs;
     this.accessToken = options.accessToken?.trim() || undefined;
     this.retryDelaysMs = options.retryDelaysMs ?? EXPO_PUSH_RETRY_DELAYS_MS;
+    this.webPush = options.webPush;
   }
 
   describe() {
@@ -154,11 +159,24 @@ export class ExpoPushProvider implements NotificationProvider {
   }
 
   async hasPushRecipient(userId: string): Promise<boolean> {
-    return Boolean(await this.deliverableToken(userId));
+    if (await this.deliverableToken(userId)) return true;
+    return Boolean(await this.webPush?.hasRecipient(userId));
   }
 
   async send(message: NotificationMessage, context: AdapterContext): Promise<void> {
     await this.deliver(message, context);
+  }
+
+  /** Phone and browsers together: delivered when either accepted the notice. */
+  async deliver(message: NotificationMessage, context: AdapterContext): Promise<ExpoPushDelivery> {
+    const [phone, browser] = await Promise.allSettled([
+      this.deliverToPhone(message, context),
+      this.webPush ? this.webPush.send(message, context) : Promise.resolve(false),
+    ]);
+    if (browser.status === "fulfilled" && browser.value) return "delivered";
+    if (browser.status === "rejected") getLogger().warn("web push failed");
+    if (phone.status === "rejected") throw phone.reason;
+    return phone.value;
   }
 
   /**
@@ -166,7 +184,10 @@ export class ExpoPushProvider implements NotificationProvider {
    * has no token, or Expo said the device is gone and the token was dropped.
    * Neither is an Expo acceptance, so callers must not record a reminder.
    */
-  async deliver(message: NotificationMessage, context: AdapterContext): Promise<ExpoPushDelivery> {
+  private async deliverToPhone(
+    message: NotificationMessage,
+    context: AdapterContext,
+  ): Promise<ExpoPushDelivery> {
     const token = await this.deliverableToken(context.userId);
     if (!token) return "undeliverable";
     const payload = {

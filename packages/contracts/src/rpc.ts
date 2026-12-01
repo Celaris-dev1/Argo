@@ -1275,6 +1275,19 @@ export const appContract = {
       .input(z.object({ token: z.string().min(8).max(512).regex(/^\S+$/) }))
       .output(z.object({ ok: z.literal(true) })),
     unregisterPush: oc.output(z.object({ ok: z.literal(true) })),
+    /** The VAPID public key a browser subscribes with; null when Web Push is not configured. */
+    webPushKey: oc.output(z.object({ publicKey: z.string().nullable() })),
+    registerWebPush: oc
+      .input(
+        z.object({
+          endpoint: z.url({ protocol: /^https$/ }).max(2048),
+          keys: z.object({ p256dh: z.string().min(1).max(256), auth: z.string().min(1).max(64) }),
+        }),
+      )
+      .output(z.object({ ok: z.literal(true) })),
+    unregisterWebPush: oc
+      .input(z.object({ endpoint: z.string().max(2048) }))
+      .output(z.object({ ok: z.literal(true) })),
   },
   search: {
     query: oc.input(z.object({ q: z.string().max(200) })).output(SearchQueryOutputSchema),

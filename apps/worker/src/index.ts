@@ -56,6 +56,7 @@ import {
   PipedreamConnector,
   PostgresRealtimeFanout,
   PrismaPushTokenStore,
+  PrismaWebPushStore,
   pipedreamConfigFromEnv,
   RunJobPublisher,
   RunStarter,
@@ -72,6 +73,8 @@ import {
   shutdownPiTelemetry,
   UserDevices,
   userDeviceForwardSecret,
+  WebPushSender,
+  webPushConfigFromEnv,
   withRunWorker,
   withSecretPersistence,
 } from "@argo/adapters";
@@ -248,10 +251,19 @@ async function main() {
   const paymentWallet = await createPaymentWalletProvider();
   // Shared with the reconciler so a stuck wait uses the same push path as a finish notice.
   const pushTokens = new PrismaPushTokenStore(prisma, resolveEncryptionKey(process.env));
+  const webPushConfig = webPushConfigFromEnv(process.env);
+  const webPushSender = () =>
+    webPushConfig
+      ? new WebPushSender(
+          new PrismaWebPushStore(prisma, resolveEncryptionKey(process.env)),
+          webPushConfig,
+        )
+      : undefined;
   const notifications = new ExpoPushProvider(pushTokens, {
     sessionExpiresAt: (sessionId) => pushSessionExpiresAt(prisma, sessionId),
     jobs,
     accessToken: process.env.EXPO_ACCESS_TOKEN,
+    webPush: webPushSender(),
   });
   const executor = createRunExecutor({
     maxUploadSizeBytes: uploadSizeFromEnv(process.env),

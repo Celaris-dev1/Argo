@@ -12,20 +12,83 @@ type FetchEvent = ExtendableEvent & {
   respondWith(response: Promise<Response>): void;
 };
 type MessageEvent = ExtendableEvent & { data: unknown };
+type PushEvent = ExtendableEvent & { data: { json(): unknown } | null };
+type NotificationClickEvent = ExtendableEvent & { notification: { close(): void } };
+type WindowClient = { focused: boolean; focus(): Promise<unknown> };
 
 export type ServiceWorkerScope = {
   location: { origin: string };
   caches: CacheStorage;
-  clients: { matchAll(options: { type: "window" }): Promise<readonly unknown[]> };
+  clients: {
+    matchAll(options: {
+      type: "window";
+      includeUncontrolled?: boolean;
+    }): Promise<readonly unknown[]>;
+    openWindow(url: string): Promise<unknown>;
+  };
   registration: {
     waiting: Pick<ServiceWorker, "postMessage" | "addEventListener" | "removeEventListener"> | null;
+    showNotification(title: string, options: { body?: string; tag?: string }): Promise<void>;
   };
   skipWaiting(): Promise<void>;
   fetch(request: Request): Promise<Response>;
   addEventListener(type: "install" | "activate", listener: (event: ExtendableEvent) => void): void;
   addEventListener(type: "fetch", listener: (event: FetchEvent) => void): void;
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+  addEventListener(type: "push", listener: (event: PushEvent) => void): void;
+  addEventListener(
+    type: "notificationclick",
+    listener: (event: NotificationClickEvent) => void,
+  ): void;
 };
+
+/**
+ * Shows a run notice sent while no Argo window is focused; a focused window
+ * already shows the result. The thread id is the tag, so a notice the open tab
+ * raised for the same thread is replaced rather than repeated.
+ */
+export function installPushHandlers(scope: ServiceWorkerScope): void {
+  scope.addEventListener("push", (event) => {
+    const notice = readNotice(event.data);
+    if (!notice) return;
+    event.waitUntil(
+      scope.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+        if ((windows as WindowClient[]).some((client) => client.focused)) return;
+        return scope.registration.showNotification(notice.title, {
+          body: notice.body,
+          ...(notice.threadId ? { tag: notice.threadId } : {}),
+        });
+      }),
+    );
+  });
+  scope.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    event.waitUntil(
+      scope.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+        const open = windows[0] as WindowClient | undefined;
+        return open ? open.focus() : scope.clients.openWindow("/");
+      }),
+    );
+  });
+}
+
+function readNotice(
+  data: PushEvent["data"],
+): { title: string; body: string; threadId?: string } | null {
+  try {
+    const value = data?.json() as
+      | { title?: unknown; body?: unknown; threadId?: unknown }
+      | undefined;
+    if (typeof value?.title !== "string" || typeof value.body !== "string") return null;
+    return {
+      title: value.title,
+      body: value.body,
+      ...(typeof value.threadId === "string" ? { threadId: value.threadId } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function bypassesServiceWorker(pathname: string): boolean {
   return BYPASS_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

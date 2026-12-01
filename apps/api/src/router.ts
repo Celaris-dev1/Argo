@@ -23,6 +23,7 @@ import type {
   PiOAuthLogins,
   PluginRepoFetcher,
   PluginTextReader,
+  PrismaWebPushStore,
   ProviderCatalogCache,
   PushTokenStore,
   RemoteConnectorDependencies,
@@ -59,6 +60,8 @@ export { callMarkerClientNonce } from "./routes/threads.js";
 
 export interface RouterDeps {
   pushTokens: PushTokenStore;
+  /** Browser notifications; absent when no VAPID keys are configured. */
+  webPush?: { store: PrismaWebPushStore; publicKey: string };
   analytics?: ProductAnalytics;
   cloudAgent?: CloudAgentConnection | null;
   /** The deployment's wallet provider; absent hides purchases. */
