@@ -112,15 +112,29 @@ function assistantHasVisibleOutput(message: AssistantMessage): boolean {
   );
 }
 
+// A tool call counts once it is complete: nothing runs until then, so a stream cut mid-call
+// can still be retried or continued without repeating an effect.
+function hasVisibleText(message: AssistantMessage): boolean {
+  return message.content.some((part) => part.type === "text" && part.text.length > 0);
+}
+
+function isStreamCut(message: AssistantMessage): boolean {
+  return (
+    isTransientModelError(message) &&
+    /terminated|stream ended|finish_reason|connection|timed out|idle timeout|socket|network|ECONNRESET/i.test(
+      message.errorMessage ?? "",
+    )
+  );
+}
+
 function eventHasVisibleOutput(event: AssistantMessageEvent): boolean {
-  if (event.type === "toolcall_start" || event.type === "toolcall_end") return true;
-  if (event.type === "text_delta" || event.type === "toolcall_delta") {
-    if (event.delta.length > 0) return true;
-  }
+  if (event.type === "toolcall_end") return true;
+  if (event.type === "toolcall_start" || event.type === "toolcall_delta") return false;
+  if (event.type === "text_delta") return event.delta.length > 0;
   if (event.type === "text_end" && event.content.length > 0) return true;
   if (event.type === "done") return assistantHasVisibleOutput(event.message);
-  if (event.type === "error") return assistantHasVisibleOutput(event.error);
-  return assistantHasVisibleOutput(event.partial);
+  if (event.type === "error") return hasVisibleText(event.error);
+  return hasVisibleText(event.partial);
 }
 
 export const MAX_SELF_RECOVERIES_PER_RUN = 3;
@@ -497,7 +511,10 @@ export function fallbackAwareModelStream(
             recordFailure(target, event.error.errorMessage ?? "Model request failed.");
             let terminalEvent = event;
             let requestLimitTooSmall = false;
-            const hasTerminalVisibleOutput = assistantHasVisibleOutput(event.error);
+            // A dropped stream ends any tool call mid-write, so only its text was really shown.
+            const hasTerminalVisibleOutput = isStreamCut(event.error)
+              ? hasVisibleText(event.error)
+              : assistantHasVisibleOutput(event.error);
             if (
               !sawVisibleOutput &&
               !hasTerminalVisibleOutput &&
@@ -666,7 +683,6 @@ export function fallbackAwareModelStream(
               lastPartial &&
               cutText &&
               !continuingCutReply &&
-              !messageHasToolCall(lastPartial) &&
               event.reason === "error" &&
               !signalAborted() &&
               state.selfRecoveries < MAX_SELF_RECOVERIES_PER_RUN &&

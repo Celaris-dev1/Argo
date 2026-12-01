@@ -11,6 +11,7 @@ import { publishMessage } from "./run-messages.js";
 import {
   canPublishDurableProgress,
   flushProgress,
+  isCommandEcho,
   nextProgressNonce,
   publishMidTurnNarration,
   showNarrationStatus,
@@ -78,6 +79,13 @@ export const messagingTools: ToolHandlers = {
     const maxLength = messageUserMaxLength();
     const text = clampUserProgressMessage(rawMessage, maxLength);
     if (!text) return call.finish({ error: "message is required" });
+    // A command announcement belongs in the step list, which the person can open, not the chat.
+    if (isCommandEcho(text)) {
+      return call.finish({
+        ok: true,
+        note: "Not posted: the person already sees each command in the step list. Message them only with results or questions.",
+      });
+    }
     const truncated = isProgressMessageTruncated(rawMessage, maxLength);
     await flushProgress(ctx);
     // Text written before an answer to the person's mid-task message doesn't use up the

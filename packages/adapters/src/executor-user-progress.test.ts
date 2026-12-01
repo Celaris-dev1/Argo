@@ -763,6 +763,24 @@ describe("a message from the person while the bot works", () => {
     expect(sentTexts(await answer(false))).toEqual([]);
   });
 
+  it("keeps a message_user command announcement out of the chat", async () => {
+    const { messages } = await runTurn("", false, undefined, [], "fyi", {
+      executeTools: true,
+      runtimeEvents: [
+        { type: "steered", fromRunUser: true },
+        {
+          type: "tool",
+          name: "message_user",
+          args: { message: "Running: uptime; free -m | head -3" },
+          executionId: "call-1",
+        },
+        { type: "text", text: "Memory looks fine." },
+        { type: "done", text: "" },
+      ],
+    });
+    expect(sentTexts(messages)).toEqual([]);
+  });
+
   it("keeps a plain answer with no step after it in the reply", async () => {
     const { messages, finalizeRun } = await runTurn("", false, undefined, [], "fyi", {
       runtimeEvents: [
