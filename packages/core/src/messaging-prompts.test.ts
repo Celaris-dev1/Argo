@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMessagingChannelRun } from "./messaging-prompts.js";
+import { isMessagingChannelRun, messagingLinkNote } from "./messaging-prompts.js";
 
 describe("isMessagingChannelRun", () => {
   const channelBlock = {
@@ -16,5 +16,11 @@ describe("isMessagingChannelRun", () => {
     expect(isMessagingChannelRun("messaging", [{ kind: "text", text: "hi" }])).toBe(false);
     expect(isMessagingChannelRun("user", [channelBlock])).toBe(false);
     expect(isMessagingChannelRun("messaging", undefined)).toBe(false);
+  });
+});
+
+describe("messagingLinkNote", () => {
+  it("points at the Messaging settings section", () => {
+    expect(messagingLinkNote()).toContain("Settings → Messaging");
   });
 });

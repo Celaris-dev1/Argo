@@ -24,6 +24,7 @@ import {
   messagingChannelId,
   messagingChannelPrivacyBlock,
   messagingDmSurfaceNote,
+  messagingLinkNote,
   nextFence,
   promptInvokesSkill,
   redactSecrets,
@@ -1051,7 +1052,9 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           ? [messagingDmSurfaceNote(), messagingChannelRun ? messagingChannelPrivacyBlock() : null]
               .filter(Boolean)
               .join("\n\n")
-          : undefined;
+          : deps.messaging
+            ? messagingLinkNote()
+            : undefined;
         if (heldForTakeover) {
           const held = await deps.prisma.run.findUnique({
             where: { id: runId },
