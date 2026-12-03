@@ -67,9 +67,11 @@ import { assertComputerHomeWritable } from "./home-ownership.js";
 import {
   checkHomeStorage,
   forgetHomeStorage,
+  homeStorageOverrun,
   homeStorageRefusal,
   isCleanupCommand,
   parseDuMb,
+  resolveMaxHomeMb,
 } from "./home-storage.js";
 import { checkHostMemory, memoryRefusal } from "./memory-gate.js";
 import type { ScreenAssignment } from "./supervisor-logic.js";
@@ -118,6 +120,8 @@ import {
 loadRootEnv();
 
 /** A helper agent's own page-browser tab; the bot's usual tab when absent. */
+// How often a running command re-measures its home while the storage cap is on.
+const HOME_WATCH_MS = 60_000;
 const HELPER_TAB = z
   .string()
   .regex(/^[a-z0-9-]{1,32}$/)
@@ -490,15 +494,16 @@ app.post("/computers/:id/exec", async (c) => {
     const message = error instanceof Error ? error.message : String(error);
     return c.json({ stdout: "", stderr: message, code: 1 }, 200);
   }
-  if (isCleanupCommand(body.argv)) {
+  const measureHome = async () =>
+    parseDuMb(
+      (await runContainerCommand(container, ["du", "-sxm", "/home/argo"], { timeoutMs: 20_000 }))
+        .stdout,
+    );
+  const cleanup = isCleanupCommand(body.argv);
+  if (cleanup) {
     forgetHomeStorage(id);
   } else {
-    const storage = await checkHomeStorage(id, async () =>
-      parseDuMb(
-        (await runContainerCommand(container, ["du", "-sxm", "/home/argo"], { timeoutMs: 20_000 }))
-          .stdout,
-      ),
-    );
+    const storage = await checkHomeStorage(id, measureHome);
     if (!storage.ok)
       return c.json({ stdout: "", stderr: homeStorageRefusal(storage), code: 1 }, 200);
   }
@@ -530,6 +535,18 @@ app.post("/computers/:id/exec", async (c) => {
               ...Object.entries(body.env ?? {}).map(([k, v]) => `${k}=${v}`),
             ],
             timeoutMs,
+            // One long command (an SDK download, an unzip) can fill the shared disk on its own.
+            ...(cleanup || resolveMaxHomeMb() <= 0
+              ? {}
+              : {
+                  stopWhen: {
+                    everyMs: HOME_WATCH_MS,
+                    check: async () => {
+                      forgetHomeStorage(id);
+                      return homeStorageOverrun(await measureHome().catch(() => undefined));
+                    },
+                  },
+                }),
             onOutput: (chunk) => {
               if (!chunk.data) return;
               if (chunk.stream === "stderr") streamedStderr += chunk.data;
@@ -2099,6 +2116,8 @@ async function runContainerCommand(
     signal?: AbortSignal;
     /** Written to stdin without closing it; requires `signal`, whose abort closes stdin. */
     stdin?: string;
+    /** Polled while the command runs; a returned reason stops the command and is added to stderr. */
+    stopWhen?: { everyMs: number; check: () => Promise<string | undefined> };
     /** Live stdout/stderr. The returned buffers are still the full demuxed result. */
     onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void;
   } = {},
@@ -2139,6 +2158,29 @@ async function runContainerCommand(
     }
   };
   let onAbort: (() => void) | undefined;
+  let stopReason: string | undefined;
+  let watching = Boolean(options.stopWhen && completionMarker);
+  let wake = () => {};
+  const watch = (async () => {
+    while (watching && options.stopWhen && completionMarker) {
+      await new Promise<void>((r) => {
+        const timer = setTimeout(r, options.stopWhen!.everyMs);
+        wake = () => {
+          clearTimeout(timer);
+          r();
+        };
+      });
+      if (!watching) return;
+      const reason = await options.stopWhen.check().catch(() => undefined);
+      if (!reason || !watching) continue;
+      stopReason = reason;
+      // timeout leads its own process group and passes the signal to everything the command started.
+      await runContainerCommand(container, ["pkill", "-TERM", "-f", "--", completionMarker]).catch(
+        () => undefined,
+      );
+      return;
+    }
+  })();
   try {
     await new Promise<void>((resolve, reject) => {
       stream.on("data", (data: Buffer | string) => emitOutput(data));
@@ -2153,8 +2195,11 @@ async function runContainerCommand(
       if (options.signal?.aborted) onAbort();
     });
   } finally {
+    watching = false;
+    wake();
     if (onAbort) options.signal?.removeEventListener("abort", onAbort);
   }
+  await watch;
   if (demuxer && options.onOutput) {
     for (const piece of demuxer.finish()) {
       if (piece.data) options.onOutput(piece);
@@ -2168,10 +2213,11 @@ async function runContainerCommand(
       : false;
   const timedOut = sandboxCommandTimedOut(code, completedWithExit124);
   const output = demuxDockerStream(Buffer.concat(chunks));
+  const note = stopReason ?? (timedOut ? `command timed out after ${timeoutMs} ms` : undefined);
   return {
     stdout: output.stdout,
-    stderr: timedOut
-      ? `${output.stderr}${output.stderr.endsWith("\n") || output.stderr === "" ? "" : "\n"}command timed out after ${timeoutMs} ms\n`
+    stderr: note
+      ? `${output.stderr}${output.stderr.endsWith("\n") || output.stderr === "" ? "" : "\n"}${note}\n`
       : output.stderr,
     code,
   };

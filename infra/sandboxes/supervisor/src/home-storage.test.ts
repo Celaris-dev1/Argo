@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkHomeStorage,
+  homeStorageOverrun,
   homeStorageRefusal,
   isCleanupCommand,
   parseDuMb,
@@ -43,5 +44,14 @@ describe("home storage cap", () => {
     ).toEqual({ ok: true });
     expect(await checkHomeStorage("d", async () => 9999, 0, 1)).toEqual({ ok: true });
     if (!full.ok) expect(homeStorageRefusal(full)).toContain("2.1 GB of 2.0 GB");
+  });
+});
+
+describe("home storage overrun while a command runs", () => {
+  it("lets a command run until the home passes the cap by the overrun margin", () => {
+    expect(homeStorageOverrun(3072 + 511, 3072)).toBeUndefined();
+    expect(homeStorageOverrun(undefined, 3072)).toBeUndefined();
+    expect(homeStorageOverrun(9000, 0)).toBeUndefined();
+    expect(homeStorageOverrun(3072 + 512, 3072)).toContain("3.5 GB of 3.0 GB");
   });
 });
