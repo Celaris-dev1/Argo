@@ -50,21 +50,9 @@ export async function postWorkStatus(
   ).catch(() => undefined);
 }
 
-/** Status for a shell the agent just started, on its computer or the user's. */
-export async function postShellStatus(
-  ctx: RunContext,
-  command: string,
-  onUserComputer: boolean,
-): Promise<void> {
-  const commandLine = command.replace(/\s+/g, " ").trim();
-  if (!commandLine) return;
-  const where = onUserComputer ? "Running on your computer" : "Running";
-  await postWorkStatus(ctx, `${where}: ${commandLine}`);
-}
-
 /**
- * While the run is alive, post what it is doing every 5 minutes unless a shell
- * (or another status) already did. The timer only checks; it does not post early.
+ * While the run is alive, post a status every 5 minutes unless another status
+ * already did. Shell commands stay in the step list and never post here. The timer only checks; it does not post early.
  */
 export function startWorkStatusPulse(ctx: RunContext): () => void {
   if (!showsWorkStatus(ctx)) return () => undefined;
@@ -72,8 +60,7 @@ export function startWorkStatusPulse(ctx: RunContext): () => void {
   const timer = setInterval(() => {
     const state = stateFor(ctx);
     if (Date.now() - state.at < WORK_STATUS_INTERVAL_MS) return;
-    const activity = state.text.replace(/^Still working — /, "");
-    void postWorkStatus(ctx, activity ? `Still working — ${activity}` : "Still working.", {
+    void postWorkStatus(ctx, state.text ? `Still working — ${state.text}` : "Still working.", {
       keepActivity: true,
     });
   }, 30_000);
