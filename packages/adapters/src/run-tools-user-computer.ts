@@ -19,7 +19,6 @@ import {
   SHELL_STILL_RUNNING_NOTICE,
   SHELL_USER_WAITING_NOTICE,
 } from "./shell-command-stream.js";
-import { postShellStatus } from "./work-status.js";
 
 export const USER_COMPUTER_SHELL_TOOL = "user_computer_shell";
 export const USER_COMPUTER_OBSERVE_TOOL = "user_computer_observe";
@@ -149,7 +148,6 @@ export async function userComputerShell(ctx: RunContext, call: ToolCall) {
   const { owner, devices, deviceId } = connected;
   const { signal } = ctx.context;
   const command = String(call.args.command ?? "");
-  await postShellStatus(ctx, command, true);
   try {
     // The device only executes for a provisioned bot; provisioning is idempotent.
     await lastValue(

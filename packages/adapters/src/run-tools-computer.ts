@@ -49,7 +49,6 @@ import {
 } from "./shell-command-stream.js";
 import { DESKTOP_HELD_FOR_TAKEOVER_MESSAGE } from "./takeover-resume.js";
 import { getActiveTeachingSession } from "./teaching-session.js";
-import { postShellStatus } from "./work-status.js";
 
 /** True when this chat has a message the running bot has not read yet. */
 export async function personIsWaiting(ctx: RunContext): Promise<boolean> {
@@ -299,7 +298,6 @@ export const computerTools: ToolHandlers = {
     if (ctx.computer.graphical && refusal) {
       return call.finish({ error: desktopProtectionGuardMessage(refusal) });
     }
-    await postShellStatus(ctx, command, false);
     const cwd = resolveBotWorkspaceCwd(
       ctx.computer.mode,
       bot.id,
