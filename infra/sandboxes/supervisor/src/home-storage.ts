@@ -81,6 +81,16 @@ export function forgetHomeStorage(key: string) {
   cache.delete(key);
 }
 
+/** A command already running is stopped once the home passes the cap by this much. */
+export const RUNNING_OVERRUN_MB = 512;
+
+/** Why a running command must stop, or undefined while the home is within the cap plus overrun. */
+export function homeStorageOverrun(usedMb: number | undefined, maxMb = resolveMaxHomeMb()) {
+  if (maxMb <= 0 || usedMb === undefined || usedMb < maxMb + RUNNING_OVERRUN_MB) return undefined;
+  const gb = (mb: number) => (mb / 1024).toFixed(1);
+  return `Stopped: this computer's storage passed its limit (${gb(usedMb)} GB of ${gb(maxMb)} GB) while the command ran. Delete files you no longer need, then try again.`;
+}
+
 export function homeStorageRefusal(verdict: { usedMb: number; maxMb: number }): string {
   const gb = (mb: number) => (mb / 1024).toFixed(1);
   return `This computer's storage is full (${gb(verdict.usedMb)} GB of ${gb(verdict.maxMb)} GB). Delete files you no longer need (rm, or find large ones with du -sh ~/* | sort -h), then try again.`;

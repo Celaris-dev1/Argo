@@ -54,6 +54,7 @@ import {
   canPublishDurableNarration,
   flushPendingTools,
   flushProgress,
+  isCommandEcho,
   nextProgressNonce,
   publishMidTurnNarration,
   recordExplicitNoResponse,
@@ -300,6 +301,7 @@ async function onSteered(ctx: RunContext, event: RuntimeEvent<"steered">) {
   if (!event.fromRunUser) return;
   // A question still deserves an answer after the narration-reset cap is used up.
   reply.steeringReplyPending = true;
+  reply.replyFirstRefusals = 0;
   reply.narrationStatusShowing = false;
   const now = Date.now();
   if (
@@ -320,6 +322,9 @@ async function onSteered(ctx: RunContext, event: RuntimeEvent<"steered">) {
     reply.hasStreamedText = false;
     reply.pendingProgress = "";
     reply.redactor.skip();
+  }
+  // A line that only names a command belongs in the step list, never in the chat.
+  if (text && !isCommandEcho(text) && runPromotesMidTurnNarration(run.trigger)) {
     await publishMessage(
       deps,
       run,

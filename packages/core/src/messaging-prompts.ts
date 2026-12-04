@@ -9,6 +9,15 @@ export function messagingDmSurfaceNote(): string {
   ].join(" ");
 }
 
+/** Instruction-stack note for bots not yet reachable from a chat app on a deployment that offers one. */
+export function messagingLinkNote(): string {
+  return [
+    "This deployment can connect you to chat apps (Settings → Messaging lists which), and you are not connected yet.",
+    "When the user wants to talk to you or get your messages in a chat app, tell them to connect it in Settings → Messaging.",
+    "Do not build a polling script or a frequent schedule to bridge a chat app yourself.",
+  ].join(" ");
+}
+
 /** Hard privacy rules for bots posting into shared group channels. */
 export function messagingChannelPrivacyBlock(): string {
   return [

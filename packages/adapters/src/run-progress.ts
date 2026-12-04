@@ -45,6 +45,7 @@ export async function createReplyState(
     turnStartedAtMs: run.startedAt?.getTime() ?? Date.now(),
     progressBudgetStart: 0,
     steeringReplyPending: false,
+    replyFirstRefusals: 0,
     steeringResets: 0,
     lastSteeringResetAt: Number.NEGATIVE_INFINITY,
     workingNotes: [],
@@ -191,7 +192,7 @@ export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard
   }
   reply.discardedMidTurnNarration = true;
   reply.lastDiscardedMidTurnNarration = clampUserProgressMessage(text);
-  if (promotes && !ctx.allowSilentEmptyRun) {
+  if (promotes && !ctx.allowSilentEmptyRun && !isCommandEcho(text)) {
     reply.workingNotes.push(text);
     flushPendingTools(reply);
     reply.messageSegments = noteLastToolStep(reply.messageSegments, text);

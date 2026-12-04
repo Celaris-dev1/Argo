@@ -132,6 +132,22 @@ type ToolReview = {
  * Decide whether a resolved call runs, asks the owner, is reviewed, or is refused, and record
  * the effect it claims. Returns the result to hand back when the call stops here.
  */
+/** Twice at most per message, so a model that never replies still finishes its work. */
+const REPLY_FIRST_REFUSALS_MAX = 2;
+
+/**
+ * The person wrote while the bot worked: they get an answer before the next command. The
+ * prompt asks for this too, but some models keep running commands, so the gate holds them.
+ */
+export function replyFirstRefusal(ctx: RunContext, name: string): string | undefined {
+  const { reply } = ctx.state;
+  if (!reply.steeringReplyPending || name === "message_user") return undefined;
+  if (reply.replyFirstRefusals >= REPLY_FIRST_REFUSALS_MAX) return undefined;
+  if (!ctx.tools.offered.some((tool) => tool.name === "message_user")) return undefined;
+  reply.replyFirstRefusals += 1;
+  return "Not run: the person sent you a message. Reply to them with message_user first, then continue.";
+}
+
 export async function gateToolCall(
   ctx: RunContext,
   request: ToolRequest,
@@ -142,6 +158,8 @@ export async function gateToolCall(
     request;
   const { replayEffectToolName } = request;
   let { args, effectRequest } = request;
+  const refusal = replyFirstRefusal(ctx, name);
+  if (refusal) return { result: { error: refusal } };
   const viaConnector = !BUILTIN_AGENT_TOOL_NAMES.has(name);
   // Declared effect of the operation this call dispatches (installed API method and
   // flag). Install config is immutable per route resource, so it cannot drift before
