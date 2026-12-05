@@ -89,11 +89,25 @@ export function runContinueJob(runId: string): BackgroundJob {
   };
 }
 
+/** Routines that share a fire time (midnight, the top of the hour) start spread over this window. */
+export const ROUTINE_SPREAD_MS = 3 * 60_000;
+
+/** A fixed per-routine delay, so a routine keeps its own slot and the same time every day. */
+export function routineSpreadMs(routineId: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < routineId.length; i++) {
+    hash ^= routineId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return ((hash >>> 0) % (ROUTINE_SPREAD_MS / 1000)) * 1000;
+}
+
+/** The run still records its exact scheduled time; only when the job starts is spread. */
 export function routineWakeupJob(routineId: string, scheduledFor: Date): BackgroundJob {
   return {
     name: "routine.wakeup",
     payload: { routineId, scheduledFor: scheduledFor.toISOString() },
-    availableAt: scheduledFor,
+    availableAt: new Date(scheduledFor.getTime() + routineSpreadMs(routineId)),
     replaceKey: routineJobKey(routineId),
   };
 }

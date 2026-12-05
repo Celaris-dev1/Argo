@@ -1,4 +1,9 @@
-import { ModelAccountError, ModelOutputError, TransientModelError } from "@argo/adapter-kit";
+import {
+  ModelAccountError,
+  ModelOutputError,
+  routineSpreadMs,
+  TransientModelError,
+} from "@argo/adapter-kit";
 import type { PrismaClient } from "@argo/db";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -114,7 +119,10 @@ describe("backOffRoutineAfterAccountError", () => {
     const resume = new Date("2026-03-02T09:21:00.000Z");
     expect(row.nextRunAt).toEqual(resume);
     expect(enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "routine.wakeup", availableAt: resume }),
+      expect.objectContaining({
+        name: "routine.wakeup",
+        availableAt: new Date(resume.getTime() + routineSpreadMs("routine-1")),
+      }),
     );
   });
 
@@ -148,7 +156,10 @@ describe("backOffRoutineAfterAccountError", () => {
     const resume = new Date("2026-03-03T00:01:00.000Z");
     expect(row.nextRunAt).toEqual(resume);
     expect(enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "routine.wakeup", availableAt: resume }),
+      expect.objectContaining({
+        name: "routine.wakeup",
+        availableAt: new Date(resume.getTime() + routineSpreadMs("routine-1")),
+      }),
     );
 
     const monthly = fakeRoutine({ crons: [], watch: { kind: "files" } });

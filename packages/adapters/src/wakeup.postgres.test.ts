@@ -1,5 +1,5 @@
 import type { BackgroundJob, BackgroundJobHandlers } from "@argo/adapter-kit";
-import { messagingDeliverJob, routineWakeupJob } from "@argo/adapter-kit";
+import { messagingDeliverJob, routineSpreadMs, routineWakeupJob } from "@argo/adapter-kit";
 import type { PrismaClient } from "@argo/db";
 import { createPool, currentDbContext, runAsTenant } from "@argo/db";
 import { Pool } from "pg";
@@ -180,7 +180,10 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
         await publisher.enqueue({ name: "computer.sleep", payload: { computerId } });
       }
       await waitFor(() => expect(sleeping).toHaveLength(3));
-      await publisher.enqueue(routineWakeupJob("routine-due", new Date()));
+      // Due now: its start offset has already passed.
+      await publisher.enqueue(
+        routineWakeupJob("routine-due", new Date(Date.now() - routineSpreadMs("routine-due"))),
+      );
       await waitFor(() => expect(woken).toEqual(["routine-due"]));
     } finally {
       release.resolve();

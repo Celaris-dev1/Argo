@@ -71,6 +71,8 @@ export interface FallbackStreamState {
   backupOutcomes: Map<string, ModelBackupOutcome>;
   /** Calls repeated, given more room or continued after a cut; bounded per run. */
   selfRecoveries: number;
+  /** Recoveries from dropped connections, counted apart from output-limit ones. */
+  connectionRecoveries?: number;
   /** More room for the next call, after a call ran out of it inside a tool call. */
   nextCallRecovery?: { maxTokens?: number; thinkingLevel?: ModelThinkingLevel };
   /**
@@ -78,8 +80,6 @@ export interface FallbackStreamState {
    * to continue them. Absent where nothing asks (subagents), so a cut there is not continued.
    */
   cutReplies?: WeakMap<AssistantMessage["content"], CutReplyReason>;
-  /** The next call continues a cut reply, so a dropped connection there is not continued again. */
-  continuingCutReply?: boolean;
   onSwitch(target: RuntimeModelTarget): Promise<void>;
   onContextLimit(contextWindow: number): void;
   isProviderFailure(message: AssistantMessage): boolean;
@@ -138,6 +138,8 @@ function eventHasVisibleOutput(event: AssistantMessageEvent): boolean {
 }
 
 export const MAX_SELF_RECOVERIES_PER_RUN = 3;
+// A dropped connection is the provider's fault, not the reply's, so long runs get more of these.
+export const MAX_CONNECTION_RECOVERIES_PER_RUN = 20;
 const MIN_CONTINUATION_OVERLAP = 4;
 export const MAX_CONTINUATION_OVERLAP = 240;
 
@@ -441,8 +443,6 @@ export function fallbackAwareModelStream(
     let outputBudget = state.nextCallRecovery?.maxTokens;
     let thinkingOverride = state.nextCallRecovery?.thinkingLevel;
     state.nextCallRecovery = undefined;
-    const continuingCutReply = Boolean(state.continuingCutReply);
-    state.continuingCutReply = false;
     while (!signalAborted()) {
       const remainingMs = timeoutMs - (Date.now() - startedAt);
       const failure = firstRetryableError ?? sizingFailure;
@@ -467,6 +467,7 @@ export function fallbackAwareModelStream(
           : {}),
       };
       lastPartial = undefined;
+      const finishedToolCalls = new Set<number>();
       let sawVisibleOutput = false;
       let restart = false;
       let stream: AssistantMessageEventStream;
@@ -559,7 +560,10 @@ export function fallbackAwareModelStream(
                     requestWindow === undefined
                       ? MODEL_CONTEXT_TOO_SMALL_ERROR
                       : MODEL_REQUEST_LIMIT_ERROR;
-                  terminalEvent = { ...event, error: { ...event.error, errorMessage: limitError } };
+                  terminalEvent = {
+                    ...event,
+                    error: { ...event.error, errorMessage: limitError },
+                  };
                   recordFailure(target, limitError);
                 } else {
                   state.onContextLimit(contextWindow);
@@ -682,10 +686,9 @@ export function fallbackAwareModelStream(
               sawVisibleOutput &&
               lastPartial &&
               cutText &&
-              !continuingCutReply &&
               event.reason === "error" &&
               !signalAborted() &&
-              state.selfRecoveries < MAX_SELF_RECOVERIES_PER_RUN &&
+              (state.connectionRecoveries ?? 0) < MAX_CONNECTION_RECOVERIES_PER_RUN &&
               isTransientModelError(event.error)
             ) {
               // End the call with the text the user already sees; the runtime asks for the rest.
@@ -698,20 +701,73 @@ export function fallbackAwareModelStream(
                 ),
                 stopReason: "stop",
               };
-              state.selfRecoveries += 1;
+              state.connectionRecoveries = (state.connectionRecoveries ?? 0) + 1;
               state.cutReplies.set(cut.content, "connection");
-              state.continuingCutReply = true;
               for (const pending of buffered) output.push(pending);
               buffered = [];
               output.push({ type: "done", reason: "stop", message: cut });
               output.end(cut);
               return;
             }
+            const finished = lastPartial
+              ? lastPartial.content.filter(
+                  (part, index) =>
+                    part.type === "text" ||
+                    (part.type === "toolCall" && finishedToolCalls.has(index)),
+                )
+              : [];
+            if (
+              finished.some((part) => part.type === "toolCall") &&
+              event.reason === "error" &&
+              !signalAborted() &&
+              (state.connectionRecoveries ?? 0) < MAX_CONNECTION_RECOVERIES_PER_RUN &&
+              isTransientModelError(event.error)
+            ) {
+              // Cut after whole commands arrived: run them and let the next call carry on,
+              // instead of failing a long run over one dropped connection.
+              const { errorMessage: _dropped, ...ended } = event.error;
+              const cut: AssistantMessage = {
+                ...ended,
+                content: finished,
+                stopReason: "toolUse",
+              };
+              state.connectionRecoveries = (state.connectionRecoveries ?? 0) + 1;
+              for (const pending of buffered) output.push(pending);
+              buffered = [];
+              output.push({ type: "done", reason: "toolUse", message: cut });
+              output.end(cut);
+              return;
+            }
+            if (
+              sawVisibleOutput &&
+              lastPartial &&
+              cutText &&
+              event.reason === "error" &&
+              !signalAborted() &&
+              isTransientModelError(event.error)
+            ) {
+              // Out of recoveries: keep what the person already sees as the reply rather than
+              // turning a dropped connection into a failed run.
+              const { errorMessage: _dropped, ...ended } = event.error;
+              const kept: AssistantMessage = {
+                ...ended,
+                content: lastPartial.content.filter((part) => part.type === "text"),
+                stopReason: "stop",
+              };
+              for (const pending of buffered) output.push(pending);
+              buffered = [];
+              output.push({ type: "done", reason: "stop", message: kept });
+              output.end(kept);
+              return;
+            }
             for (const pending of buffered) output.push(pending);
             buffered = [];
             const terminal =
               sawVisibleOutput && event.error.content.length === 0 && lastPartial
-                ? { ...event, error: { ...event.error, content: lastPartial.content } }
+                ? {
+                    ...event,
+                    error: { ...event.error, content: lastPartial.content },
+                  }
                 : terminalEvent;
             output.push(terminal);
             output.end(terminal.error);
@@ -768,12 +824,15 @@ export function fallbackAwareModelStream(
               };
               const message: AssistantMessage =
                 state.selfRecoveries >= MAX_SELF_RECOVERIES_PER_RUN
-                  ? { ...ended, stopReason: "error", errorMessage: MODEL_OUTPUT_CUT_ERROR }
+                  ? {
+                      ...ended,
+                      stopReason: "error",
+                      errorMessage: MODEL_OUTPUT_CUT_ERROR,
+                    }
                   : { ...ended, stopReason: "stop" };
               if (message.stopReason === "stop") {
                 state.selfRecoveries += 1;
                 state.cutReplies.set(message.content, "limit");
-                state.continuingCutReply = true;
                 state.nextCallRecovery = lengthRecovery(
                   target,
                   sentMaxTokens,
@@ -816,6 +875,7 @@ export function fallbackAwareModelStream(
             output.end(event.message);
             return;
           }
+          if (event.type === "toolcall_end") finishedToolCalls.add(event.contentIndex);
           lastPartial = {
             ...event.partial,
             content: event.partial.content.map((part) => ({ ...part })),

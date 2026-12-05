@@ -8,7 +8,7 @@ export const WORK_STATUS_INTERVAL_MS = 5 * 60_000;
 
 const STATUS_MAX_LENGTH = 240;
 
-type StatusState = { at: number; text: string; count: number };
+type StatusState = { at: number; text: string; count: number; pulsed?: string };
 
 const statusState = new WeakMap<RunContext, StatusState>();
 
@@ -60,9 +60,14 @@ export function startWorkStatusPulse(ctx: RunContext): () => void {
   const timer = setInterval(() => {
     const state = stateFor(ctx);
     if (Date.now() - state.at < WORK_STATUS_INTERVAL_MS) return;
-    void postWorkStatus(ctx, state.text ? `Still working — ${state.text}` : "Still working.", {
-      keepActivity: true,
-    });
+    const line = state.text ? `Still working — ${state.text}` : "Still working.";
+    // The same line again adds nothing: a stack of identical bubbles reads as a stuck bot.
+    if (line === state.pulsed) {
+      state.at = Date.now();
+      return;
+    }
+    state.pulsed = line;
+    void postWorkStatus(ctx, line, { keepActivity: true });
   }, 30_000);
   timer.unref?.();
   return () => clearInterval(timer);

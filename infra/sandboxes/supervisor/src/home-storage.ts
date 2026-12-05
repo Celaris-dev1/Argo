@@ -1,7 +1,7 @@
 /**
  * Home storage cap: computers share one host disk, so one bot filling its home fills the disk for
  * everyone. Off unless ARGO_MAX_HOME_MB is set. A full home still runs commands that show or free
- * space, so the bot can clean up.
+ * space, or only makes empty folders, so a run can start and the bot can clean up.
  */
 export function resolveMaxHomeMb(value = process.env.ARGO_MAX_HOME_MB): number {
   if (value === undefined || value.trim() === "") return 0;
@@ -20,6 +20,8 @@ export function parseDuMb(stdout: string): number | undefined {
 
 const CLEANUP_COMMANDS = new Set([
   "rm",
+  // Empty folders take no real space; runs make them before the bot can act.
+  "mkdir",
   "rmdir",
   "du",
   "df",
