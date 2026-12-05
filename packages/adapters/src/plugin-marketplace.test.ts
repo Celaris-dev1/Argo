@@ -5,7 +5,9 @@ const registry = { name: "Cursor", repository: "https://github.com/example/plugi
 const index = (plugins: unknown[]) => JSON.stringify({ name: "example", plugins });
 const sha = "a".repeat(40);
 const indexReads = (read: { mock: { calls: unknown[][] } }) =>
-  read.mock.calls.filter(([url]) => String(url).endsWith("marketplace.json")).length;
+  read.mock.calls.filter(
+    ([url]) => String(url).endsWith("marketplace.json") && !String(url).includes("trailofbits"),
+  ).length;
 afterEach(() => vi.restoreAllMocks());
 
 describe("public marketplace indexes", () => {
@@ -133,6 +135,8 @@ function registryReader(files: {
       if (files.xai instanceof Error) throw files.xai;
       return index(files.xai ?? []);
     }
+    if (url.includes("trailofbits/skills/") && url.endsWith("marketplace.json")) return index([]);
+    if (url.includes("repos/trailofbits/skills/git/trees/")) return JSON.stringify({ tree: [] });
     if (url.endsWith("plugin-index.json"))
       return JSON.stringify({ version: 1, plugins: files.components ?? {} });
     if (url.endsWith(".cursor-plugin/marketplace.json")) return index(files.cursor);
@@ -278,7 +282,7 @@ describe("marketplace service", () => {
     });
     expect(await service.catalog("")).toEqual({
       entries: [],
-      unavailableRegistries: ["Cursor", "xAI"],
+      unavailableRegistries: ["Cursor", "xAI", "Trail of Bits"],
       skippedEntries: 0,
     });
   });
