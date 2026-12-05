@@ -1,4 +1,5 @@
 import type { BackgroundJob, JobPublisher } from "@argo/adapter-kit";
+import { routineSpreadMs } from "@argo/adapter-kit";
 import { stuckWorkStatusMessages } from "@argo/core";
 import type { Pool, PrismaClient, ThreadEvents } from "@argo/db";
 import { describe, expect, it, vi } from "vitest";
@@ -157,7 +158,7 @@ describe("createJobReconciler", () => {
     expect(enqueue).toHaveBeenCalledWith({
       name: "routine.wakeup",
       payload: { routineId: "routine-1", scheduledFor: scheduledFor.toISOString() },
-      availableAt: scheduledFor,
+      availableAt: new Date(scheduledFor.getTime() + routineSpreadMs("routine-1")),
       replaceKey: "routine:routine-1",
     });
     expect(enqueue).toHaveBeenCalledWith({
