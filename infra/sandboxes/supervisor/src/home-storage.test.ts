@@ -24,6 +24,8 @@ describe("home storage cap", () => {
     expect(isCleanupCommand(["bash", "-lc", "rm -rf ~/big && du -sh ~"])).toBe(true);
     expect(isCleanupCommand(["bash", "-lc", "du -sh ~/* | sort -h"])).toBe(true);
     expect(isCleanupCommand(["bash", "-lc", "ls -la; rm a.zip"])).toBe(true);
+    // A run makes its empty folders before the bot can clean up.
+    expect(isCleanupCommand(["mkdir", "-p", "/home/argo/bots/a"])).toBe(true);
     expect(isCleanupCommand(["bash", "-lc", "pip install torch"])).toBe(false);
     expect(isCleanupCommand(["rm", "-rf", "/home/argo/cache"])).toBe(true);
   });
