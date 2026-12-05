@@ -31,7 +31,11 @@ import { IMAGE_RETURNING_COMPUTER_TOOLS } from "./model-vision.js";
 import { affordableOpenRouterOutput } from "./openrouter-output-budget.js";
 import { estimatePiImageTokens } from "./pi-image-context.js";
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from "./pi-openai-compatible-provider.js";
-import { assistantText, messageHasToolCall, sanitizeProviderError } from "./pi-runtime-errors.js";
+import {
+  assistantText,
+  messageHasToolCall,
+  sanitizeProviderError,
+} from "./pi-runtime-errors.js";
 import {
   effectiveOutputReserve,
   MODEL_STREAM_TIMEOUT_MS,
@@ -108,14 +112,18 @@ export interface FallbackStreamState {
  */
 function assistantHasVisibleOutput(message: AssistantMessage): boolean {
   return message.content.some(
-    (part) => part.type === "toolCall" || (part.type === "text" && part.text.length > 0),
+    (part) =>
+      part.type === "toolCall" ||
+      (part.type === "text" && part.text.length > 0),
   );
 }
 
 // A tool call counts once it is complete: nothing runs until then, so a stream cut mid-call
 // can still be retried or continued without repeating an effect.
 function hasVisibleText(message: AssistantMessage): boolean {
-  return message.content.some((part) => part.type === "text" && part.text.length > 0);
+  return message.content.some(
+    (part) => part.type === "text" && part.text.length > 0,
+  );
 }
 
 function isStreamCut(message: AssistantMessage): boolean {
@@ -129,7 +137,8 @@ function isStreamCut(message: AssistantMessage): boolean {
 
 function eventHasVisibleOutput(event: AssistantMessageEvent): boolean {
   if (event.type === "toolcall_end") return true;
-  if (event.type === "toolcall_start" || event.type === "toolcall_delta") return false;
+  if (event.type === "toolcall_start" || event.type === "toolcall_delta")
+    return false;
   if (event.type === "text_delta") return event.delta.length > 0;
   if (event.type === "text_end" && event.content.length > 0) return true;
   if (event.type === "done") return assistantHasVisibleOutput(event.message);
@@ -137,7 +146,7 @@ function eventHasVisibleOutput(event: AssistantMessageEvent): boolean {
   return hasVisibleText(event.partial);
 }
 
-export const MAX_SELF_RECOVERIES_PER_RUN = 3;
+export const MAX_SELF_RECOVERIES_PER_RUN = 8;
 const MIN_CONTINUATION_OVERLAP = 4;
 export const MAX_CONTINUATION_OVERLAP = 240;
 
@@ -150,7 +159,11 @@ export function continuationOverlap(
   continuation: string,
   minimum = MIN_CONTINUATION_OVERLAP,
 ): number {
-  const longest = Math.min(cut.length, continuation.length, MAX_CONTINUATION_OVERLAP);
+  const longest = Math.min(
+    cut.length,
+    continuation.length,
+    MAX_CONTINUATION_OVERLAP,
+  );
   for (let size = longest; size >= minimum; size -= 1) {
     if (cut.endsWith(continuation.slice(0, size))) return size;
   }
@@ -166,11 +179,18 @@ export const MAX_CONTINUATION_MARKER = 4;
  * How much of the start of a continuation to drop: its repeat of the end of the cut reply, and
  * an ellipsis before that repeat. An ellipsis that doesn't lead into a repeat is kept.
  */
-export function continuationRepeat(cut: string, continuation: string, requested = false): number {
+export function continuationRepeat(
+  cut: string,
+  continuation: string,
+  requested = false,
+): number {
   if (requested) cut = cut.trimEnd();
   // Short requested repeats must cover the whole final word or cut fragment.
   const minimum = requested
-    ? Math.min(MIN_CONTINUATION_OVERLAP, /\S+$/.exec(cut)?.[0].length ?? MIN_CONTINUATION_OVERLAP)
+    ? Math.min(
+        MIN_CONTINUATION_OVERLAP,
+        /\S+$/.exec(cut)?.[0].length ?? MIN_CONTINUATION_OVERLAP,
+      )
     : MIN_CONTINUATION_OVERLAP;
   const marker = CONTINUATION_MARKER.exec(continuation)?.[0] ?? "";
   const afterMarker = marker
@@ -210,7 +230,8 @@ function lengthRecovery(
     const maxTokens = target.model.contextWindow
       ? effectiveOutputReserve(target.model.contextWindow, doubled)
       : doubled;
-    if (Number.isFinite(maxTokens) && maxTokens > sentMaxTokens) return { maxTokens };
+    if (Number.isFinite(maxTokens) && maxTokens > sentMaxTokens)
+      return { maxTokens };
   }
   if (thinkingLevel === "off") return undefined;
   const supported = getSupportedThinkingLevels(target.model);
@@ -223,8 +244,11 @@ function lengthRecovery(
 
 function contextImageCount(context: Context): number {
   return context.messages.reduce((total, message) => {
-    if (!("content" in message) || !Array.isArray(message.content)) return total;
-    return total + message.content.filter((part) => part.type === "image").length;
+    if (!("content" in message) || !Array.isArray(message.content))
+      return total;
+    return (
+      total + message.content.filter((part) => part.type === "image").length
+    );
   }, 0);
 }
 
@@ -252,14 +276,20 @@ function fallbackIncompatibility(
   try {
     context = {
       ...context,
-      messages: pruneForRebuild(context.messages, candidate.config.maxImagesPerPrompt),
+      messages: pruneForRebuild(
+        context.messages,
+        candidate.config.maxImagesPerPrompt,
+      ),
     };
   } catch (error) {
     if (error instanceof ModelImageLimitError)
       return "The request exceeds the backup model's image limit.";
     throw error;
   }
-  const inputTokens = estimateModelContextTokens(context, estimatePiImageTokens);
+  const inputTokens = estimateModelContextTokens(
+    context,
+    estimatePiImageTokens,
+  );
   const outputTokens = resolveCompletionMaxTokens(
     candidate.model.maxTokens,
     candidate.config.maxTokens,
@@ -271,11 +301,15 @@ function fallbackIncompatibility(
   // small input-relative margin, not a fixed 4096 tokens that would exclude
   // otherwise usable small-context models on short turns.
   const contextSafetyMargin = Math.max(256, Math.ceil(inputTokens * 0.1));
-  if (candidate.model.contextWindow <= inputTokens + outputTokens + contextSafetyMargin)
+  if (
+    candidate.model.contextWindow <=
+    inputTokens + outputTokens + contextSafetyMargin
+  )
     return "Conversation exceeds the backup model's context limit.";
   const imageCount = contextImageCount(context);
   if (
-    (imageCount > 0 || tools.some((tool) => IMAGE_RETURNING_COMPUTER_TOOLS.has(tool.name))) &&
+    (imageCount > 0 ||
+      tools.some((tool) => IMAGE_RETURNING_COMPUTER_TOOLS.has(tool.name))) &&
     !fallbackSeesImages(candidate)
   ) {
     return "The backup model cannot use the images required by this request.";
@@ -302,13 +336,17 @@ export function fallbackAwareModelStream(
 ): AssistantMessageEventStream {
   const output = new AssistantMessageEventStream();
   let lastPartial: AssistantMessage | undefined;
-  const signal = options?.signal ? AbortSignal.any([state.signal, options.signal]) : state.signal;
+  const signal = options?.signal
+    ? AbortSignal.any([state.signal, options.signal])
+    : state.signal;
   // Once a signature is rejected, requests omit those thinking blocks. Backup fit
   // must use that same context, or a usable backup can be skipped on discarded text.
   // A backup is judged on the context it would get after the switch, without earlier thinking.
   const requestContext = (switching = false) => {
     if (state.dropThinkingBlocks) return withoutThinkingBlocks(context);
-    const before = switching ? context.messages.length : state.messagesBeforeSwitch;
+    const before = switching
+      ? context.messages.length
+      : state.messagesBeforeSwitch;
     if (!before) return context;
     const messages = withoutThinkingFrom(context.messages, 0, before);
     return messages === context.messages ? context : { ...context, messages };
@@ -323,7 +361,10 @@ export function fallbackAwareModelStream(
       reason: sanitizeProviderError(target.config.provider, error),
     });
   };
-  const finishWithThrownError = (target: RuntimeModelTarget, error: unknown) => {
+  const finishWithThrownError = (
+    target: RuntimeModelTarget,
+    error: unknown,
+  ) => {
     const message = error instanceof Error ? error.message : String(error);
     recordFailure(target, message);
     const aborted = signalAborted() || /abort|cancel/i.test(message);
@@ -387,7 +428,11 @@ export function fallbackAwareModelStream(
         }
         // Never borrow the primary or process-wide key for a backup. Production resolves
         // each candidate lazily from the authenticated user's Space-scoped credential store.
-        if (!config.apiKey && !config.oauth && config.provider !== OPENAI_COMPATIBLE_PROVIDER_ID) {
+        if (
+          !config.apiKey &&
+          !config.oauth &&
+          config.provider !== OPENAI_COMPATIBLE_PROVIDER_ID
+        ) {
           skip("No credential is available for the backup model.");
           continue;
         }
@@ -430,12 +475,14 @@ export function fallbackAwareModelStream(
     let buffered: AssistantMessageEvent[] = [];
     let retries = 0;
     let recoveredIdle = false;
-    let sizingFailure: Extract<AssistantMessageEvent, { type: "error" }> | undefined;
+    let sizingFailure:
+      Extract<AssistantMessageEvent, { type: "error" }> | undefined;
     // Bound same-model retries. Explicit backups retain their per-model header
     // timeout: a post-header idle watchdog can already exceed that timeout.
     let startedAt = Date.now();
     const timeoutMs = options?.timeoutMs ?? MODEL_STREAM_TIMEOUT_MS;
-    let firstRetryableError: Extract<AssistantMessageEvent, { type: "error" }> | undefined;
+    let firstRetryableError:
+      Extract<AssistantMessageEvent, { type: "error" }> | undefined;
     // Set once this call has been repeated after spending its output budget on nothing visible.
     let lengthRecovered = false;
     let outputBudget = state.nextCallRecovery?.maxTokens;
@@ -452,7 +499,10 @@ export function fallbackAwareModelStream(
         return;
       }
       const active = state.getActive();
-      const targetKey = JSON.stringify([active.config.provider, active.config.id]);
+      const targetKey = JSON.stringify([
+        active.config.provider,
+        active.config.id,
+      ]);
       const connectionKey = modelTargetKey(active.config);
       const thinkingLevelMap = state.thinkingLevelMaps?.get(connectionKey);
       const target = thinkingLevelMap
@@ -467,6 +517,7 @@ export function fallbackAwareModelStream(
           : {}),
       };
       lastPartial = undefined;
+      const finishedToolCalls = new Set<number>();
       let sawVisibleOutput = false;
       let restart = false;
       let stream: AssistantMessageEventStream;
@@ -480,7 +531,9 @@ export function fallbackAwareModelStream(
                 state.request.model.thinkingLevel,
             )
           : "off");
-      const sentTarget = outputBudget ? withOutputBudget(target, outputBudget) : target;
+      const sentTarget = outputBudget
+        ? withOutputBudget(target, outputBudget)
+        : target;
       const sentMaxTokens = resolveCompletionMaxTokens(
         sentTarget.model.maxTokens,
         sentTarget.config.maxTokens,
@@ -508,7 +561,10 @@ export function fallbackAwareModelStream(
       try {
         for await (const event of stream) {
           if (event.type === "error") {
-            recordFailure(target, event.error.errorMessage ?? "Model request failed.");
+            recordFailure(
+              target,
+              event.error.errorMessage ?? "Model request failed.",
+            );
             let terminalEvent = event;
             let requestLimitTooSmall = false;
             // A dropped stream ends any tool call mid-write, so only its text was really shown.
@@ -535,14 +591,23 @@ export function fallbackAwareModelStream(
                   event.error.errorMessage,
                   target.model.contextWindow,
                 );
-              if (contextWindow !== undefined && Date.now() - startedAt < timeoutMs) {
+              if (
+                contextWindow !== undefined &&
+                Date.now() - startedAt < timeoutMs
+              ) {
                 const requiredContext = requestContext();
                 const minimumInput = estimateModelContextTokens({
                   ...requiredContext,
-                  messages: requiredContext.messages.filter((message) => message.role === "system"),
+                  messages: requiredContext.messages.filter(
+                    (message) => message.role === "system",
+                  ),
                 });
-                const outputReserve = effectiveOutputReserve(contextWindow, sentMaxTokens);
-                requestLimitTooSmall = minimumInput >= contextWindow - outputReserve;
+                const outputReserve = effectiveOutputReserve(
+                  contextWindow,
+                  sentMaxTokens,
+                );
+                requestLimitTooSmall =
+                  minimumInput >= contextWindow - outputReserve;
                 getLogger().info(
                   requestLimitTooSmall
                     ? "model.context_limit.refused"
@@ -559,7 +624,10 @@ export function fallbackAwareModelStream(
                     requestWindow === undefined
                       ? MODEL_CONTEXT_TOO_SMALL_ERROR
                       : MODEL_REQUEST_LIMIT_ERROR;
-                  terminalEvent = { ...event, error: { ...event.error, errorMessage: limitError } };
+                  terminalEvent = {
+                    ...event,
+                    error: { ...event.error, errorMessage: limitError },
+                  };
                   recordFailure(target, limitError);
                 } else {
                   state.onContextLimit(contextWindow);
@@ -574,7 +642,10 @@ export function fallbackAwareModelStream(
                 event.error.errorMessage,
                 sentMaxTokens,
               );
-              if (affordable !== undefined && Date.now() - startedAt < timeoutMs) {
+              if (
+                affordable !== undefined &&
+                Date.now() - startedAt < timeoutMs
+              ) {
                 state.outputCaps ??= new Map();
                 state.outputCaps.set(targetKey, affordable);
                 getLogger().info("model.output_reservation.reduced", {
@@ -596,7 +667,10 @@ export function fallbackAwareModelStream(
               event.reason === "error" &&
               !signalAborted() &&
               !thinkingLevelMap
-                ? acceptedReasoningEfforts(target.model, event.error.errorMessage)
+                ? acceptedReasoningEfforts(
+                    target.model,
+                    event.error.errorMessage,
+                  )
                 : undefined;
             if (narrowedThinking) {
               state.thinkingLevelMaps ??= new Map();
@@ -650,7 +724,9 @@ export function fallbackAwareModelStream(
               // but will not clear within the retry budget, so only transient failures retry the same model.
               if (isTransientModelError(event.error)) {
                 firstRetryableError ??= event;
-                const idle = event.error.errorMessage === MODEL_STREAM_IDLE_TIMEOUT_MESSAGE;
+                const idle =
+                  event.error.errorMessage ===
+                  MODEL_STREAM_IDLE_TIMEOUT_MESSAGE;
                 const delay = idle
                   ? recoveredIdle
                     ? undefined
@@ -663,7 +739,10 @@ export function fallbackAwareModelStream(
                   startedAt = Date.now();
                 }
                 // Ordinary failures and backoff share the remaining retry window.
-                if (delay !== undefined && Date.now() - startedAt + delay < timeoutMs) {
+                if (
+                  delay !== undefined &&
+                  Date.now() - startedAt + delay < timeoutMs
+                ) {
                   retries += 1;
                   await abortableDelay(delay, signal);
                   if (failIfAborted(target)) return;
@@ -693,9 +772,10 @@ export function fallbackAwareModelStream(
               const { errorMessage: _dropped, ...ended } = event.error;
               const cut: AssistantMessage = {
                 ...ended,
-                content: (assistantText(event.error) ? event.error : lastPartial).content.filter(
-                  (part) => part.type === "text",
-                ),
+                content: (assistantText(event.error)
+                  ? event.error
+                  : lastPartial
+                ).content.filter((part) => part.type === "text"),
                 stopReason: "stop",
               };
               state.selfRecoveries += 1;
@@ -707,11 +787,45 @@ export function fallbackAwareModelStream(
               output.end(cut);
               return;
             }
+            const finished = lastPartial
+              ? lastPartial.content.filter(
+                  (part, index) =>
+                    part.type === "text" ||
+                    (part.type === "toolCall" && finishedToolCalls.has(index)),
+                )
+              : [];
+            if (
+              finished.some((part) => part.type === "toolCall") &&
+              event.reason === "error" &&
+              !signalAborted() &&
+              state.selfRecoveries < MAX_SELF_RECOVERIES_PER_RUN &&
+              isTransientModelError(event.error)
+            ) {
+              // Cut after whole commands arrived: run them and let the next call carry on,
+              // instead of failing a long run over one dropped connection.
+              const { errorMessage: _dropped, ...ended } = event.error;
+              const cut: AssistantMessage = {
+                ...ended,
+                content: finished,
+                stopReason: "toolUse",
+              };
+              state.selfRecoveries += 1;
+              for (const pending of buffered) output.push(pending);
+              buffered = [];
+              output.push({ type: "done", reason: "toolUse", message: cut });
+              output.end(cut);
+              return;
+            }
             for (const pending of buffered) output.push(pending);
             buffered = [];
             const terminal =
-              sawVisibleOutput && event.error.content.length === 0 && lastPartial
-                ? { ...event, error: { ...event.error, content: lastPartial.content } }
+              sawVisibleOutput &&
+              event.error.content.length === 0 &&
+              lastPartial
+                ? {
+                    ...event,
+                    error: { ...event.error, content: lastPartial.content },
+                  }
                 : terminalEvent;
             output.push(terminal);
             output.end(terminal.error);
@@ -731,7 +845,9 @@ export function fallbackAwareModelStream(
               if (state.selfRecoveries >= MAX_SELF_RECOVERIES_PER_RUN) {
                 const failure: AssistantMessage = {
                   ...event.message,
-                  content: event.message.content.filter((part) => part.type !== "toolCall"),
+                  content: event.message.content.filter(
+                    (part) => part.type !== "toolCall",
+                  ),
                   stopReason: "error",
                   errorMessage: assistantText(event.message).trim()
                     ? MODEL_OUTPUT_CUT_ERROR
@@ -764,11 +880,17 @@ export function fallbackAwareModelStream(
               // recoveries left; after that the run fails and keeps the text written so far.
               const ended: AssistantMessage = {
                 ...event.message,
-                content: event.message.content.filter((part) => part.type === "text"),
+                content: event.message.content.filter(
+                  (part) => part.type === "text",
+                ),
               };
               const message: AssistantMessage =
                 state.selfRecoveries >= MAX_SELF_RECOVERIES_PER_RUN
-                  ? { ...ended, stopReason: "error", errorMessage: MODEL_OUTPUT_CUT_ERROR }
+                  ? {
+                      ...ended,
+                      stopReason: "error",
+                      errorMessage: MODEL_OUTPUT_CUT_ERROR,
+                    }
                   : { ...ended, stopReason: "stop" };
               if (message.stopReason === "stop") {
                 state.selfRecoveries += 1;
@@ -798,7 +920,12 @@ export function fallbackAwareModelStream(
               !assistantHasVisibleOutput(event.message) &&
               state.selfRecoveries < MAX_SELF_RECOVERIES_PER_RUN &&
               !signalAborted()
-                ? lengthRecovery(target, sentMaxTokens, thinkingLevel, outputCap)
+                ? lengthRecovery(
+                    target,
+                    sentMaxTokens,
+                    thinkingLevel,
+                    outputCap,
+                  )
                 : undefined;
             if (recovery) {
               // Repeat the call from the same context; its thinking is discarded with `buffered`.
@@ -816,6 +943,8 @@ export function fallbackAwareModelStream(
             output.end(event.message);
             return;
           }
+          if (event.type === "toolcall_end")
+            finishedToolCalls.add(event.contentIndex);
           lastPartial = {
             ...event.partial,
             content: event.partial.content.map((part) => ({ ...part })),
@@ -838,12 +967,17 @@ export function fallbackAwareModelStream(
       }
       if (restart) continue;
       for (const pending of buffered) output.push(pending);
-      finishWithThrownError(target, new Error("Model stream ended without a terminal event"));
+      finishWithThrownError(
+        target,
+        new Error("Model stream ended without a terminal event"),
+      );
       return;
     }
     const target = state.getActive();
     finishWithThrownError(target, new Error("Model request was aborted"));
   };
-  void run().catch((error: unknown) => finishWithThrownError(state.getActive(), error));
+  void run().catch((error: unknown) =>
+    finishWithThrownError(state.getActive(), error),
+  );
   return output;
 }

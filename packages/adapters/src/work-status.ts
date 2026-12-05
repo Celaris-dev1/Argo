@@ -8,7 +8,7 @@ export const WORK_STATUS_INTERVAL_MS = 5 * 60_000;
 
 const STATUS_MAX_LENGTH = 240;
 
-type StatusState = { at: number; text: string; count: number };
+type StatusState = { at: number; text: string; count: number; pulsed?: string };
 
 const statusState = new WeakMap<RunContext, StatusState>();
 
@@ -24,7 +24,9 @@ function stateFor(ctx: RunContext): StatusState {
 function showsWorkStatus(ctx: RunContext): boolean {
   const trigger = ctx.run?.trigger;
   if (!trigger) return false;
-  return !ctx.scripted && !isBackgroundRunTrigger(trigger) && trigger !== "reaction";
+  return (
+    !ctx.scripted && !isBackgroundRunTrigger(trigger) && trigger !== "reaction"
+  );
 }
 
 /** A chat message that stays, unlike the live activity line which the next token replaces. */
@@ -34,7 +36,10 @@ export async function postWorkStatus(
   options?: { keepActivity?: boolean },
 ): Promise<void> {
   if (!showsWorkStatus(ctx)) return;
-  const line = clampUserProgressMessage(redactSecrets(text, ctx.secrets), STATUS_MAX_LENGTH);
+  const line = clampUserProgressMessage(
+    redactSecrets(text, ctx.secrets),
+    STATUS_MAX_LENGTH,
+  );
   if (!line) return;
   const state = stateFor(ctx);
   state.at = Date.now();
@@ -60,9 +65,16 @@ export function startWorkStatusPulse(ctx: RunContext): () => void {
   const timer = setInterval(() => {
     const state = stateFor(ctx);
     if (Date.now() - state.at < WORK_STATUS_INTERVAL_MS) return;
-    void postWorkStatus(ctx, state.text ? `Still working — ${state.text}` : "Still working.", {
-      keepActivity: true,
-    });
+    const line = state.text
+      ? `Still working — ${state.text}`
+      : "Still working.";
+    // The same line again adds nothing: a stack of identical bubbles reads as a stuck bot.
+    if (line === state.pulsed) {
+      state.at = Date.now();
+      return;
+    }
+    state.pulsed = line;
+    void postWorkStatus(ctx, line, { keepActivity: true });
   }, 30_000);
   timer.unref?.();
   return () => clearInterval(timer);
