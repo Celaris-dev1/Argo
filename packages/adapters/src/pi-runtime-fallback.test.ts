@@ -1,8 +1,4 @@
-import type {
-  AgentRunRequest,
-  AgentRuntimeEvent,
-  ModelCallObserver,
-} from "@argo/adapter-kit";
+import type { AgentRunRequest, AgentRuntimeEvent, ModelCallObserver } from "@argo/adapter-kit";
 import type * as Core from "@argo/core";
 import {
   MODEL_CONTEXT_TOO_SMALL_ERROR,
@@ -53,11 +49,9 @@ vi.mock("@earendil-works/pi-agent-core", async (importOriginal) => {
 
 vi.mock("@earendil-works/pi-ai/providers/all", () => ({
   builtinModels: (options?: { credentials?: unknown }) => {
-    if (options?.credentials)
-      providerState.credentialStores.push(options.credentials);
+    if (options?.credentials) providerState.credentialStores.push(options.credentials);
     return {
-      getModel: (provider: string, id: string) =>
-        providerState.models.get(`${provider}/${id}`),
+      getModel: (provider: string, id: string) => providerState.models.get(`${provider}/${id}`),
       streamSimple: (...args: unknown[]) => providerState.stream(...args),
     };
   },
@@ -65,8 +59,7 @@ vi.mock("@earendil-works/pi-ai/providers/all", () => ({
 
 vi.mock("./pi-local-provider.js", () => ({
   registerLocalProvider: (models: unknown) => models,
-  memberHeaders: (_provider: unknown, _userId: unknown, headers: unknown) =>
-    headers,
+  memberHeaders: (_provider: unknown, _userId: unknown, headers: unknown) => headers,
 }));
 vi.mock("./pi-openai-compatible-provider.js", () => ({
   OPENAI_COMPATIBLE_PROVIDER_ID: "openai-compatible",
@@ -77,10 +70,7 @@ vi.mock("./pi-openai-compatible-provider.js", () => ({
 import { estimateModelContextTokens } from "./model-context.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS } from "./model-vision.js";
 import { PiAgentRuntime } from "./pi-runtime.js";
-import {
-  MODEL_STREAM_IDLE_TIMEOUT_MS,
-  MODEL_STREAM_TIMEOUT_MS,
-} from "./pi-runtime-limits.js";
+import { MODEL_STREAM_IDLE_TIMEOUT_MS, MODEL_STREAM_TIMEOUT_MS } from "./pi-runtime-limits.js";
 import { MODEL_STREAM_IDLE_TIMEOUT_MESSAGE } from "./pi-runtime-stream.js";
 import { PiJsonlSessionRecorder } from "./pi-session.js";
 
@@ -88,11 +78,7 @@ const primary = model("provider-a", "primary", 32_768);
 const backupA = model("provider-b", "backup-a", 8_192);
 const backupB = model("provider-c", "backup-b", 16_384);
 
-function model(
-  provider: string,
-  id: string,
-  contextWindow: number,
-): Model<"openai-completions"> {
+function model(provider: string, id: string, contextWindow: number): Model<"openai-completions"> {
   return {
     provider,
     id,
@@ -133,10 +119,7 @@ function message(
   };
 }
 
-function stream(
-  _target: Model<"openai-completions">,
-  response: AssistantMessage,
-) {
+function stream(_target: Model<"openai-completions">, response: AssistantMessage) {
   const result = new AssistantMessageEventStream();
   result.push({
     type: "start",
@@ -174,23 +157,18 @@ function stream(
 function countContextImages(context: { messages?: unknown[] }): number {
   let count = 0;
   for (const message of context.messages ?? []) {
-    if (!message || typeof message !== "object" || !("content" in message))
-      continue;
+    if (!message || typeof message !== "object" || !("content" in message)) continue;
     const content = (message as { content?: unknown }).content;
     if (!Array.isArray(content)) continue;
     count += content.filter(
       (part) =>
-        part !== null &&
-        typeof part === "object" &&
-        (part as { type?: unknown }).type === "image",
+        part !== null && typeof part === "object" && (part as { type?: unknown }).type === "image",
     ).length;
   }
   return count;
 }
 
-function request(
-  fallbackModels: AgentRunRequest["model"][] = [],
-): AgentRunRequest {
+function request(fallbackModels: AgentRunRequest["model"][] = []): AgentRunRequest {
   return {
     botId: "bot",
     threadId: "thread",
@@ -264,44 +242,27 @@ describe("Pi runtime transient model retries", () => {
     providerState.stream
       .mockImplementationOnce(() => {
         vi.setSystemTime(Date.now() + MODEL_STREAM_IDLE_TIMEOUT_MS);
-        return stream(
-          primary,
-          message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE),
-        );
+        return stream(primary, message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE));
       })
       .mockImplementation(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Recovered." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Recovered." }], "stop")),
       );
     expect(await run(request())).toContainEqual({
       type: "text",
       text: "Recovered.",
     });
     expect(providerState.stream).toHaveBeenCalledTimes(2);
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000,
-    ]);
-    expect(providerState.stream.mock.calls[1]?.[2].timeoutMs).toBe(
-      MODEL_STREAM_TIMEOUT_MS - 2_000,
-    );
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000]);
+    expect(providerState.stream.mock.calls[1]?.[2].timeoutMs).toBe(MODEL_STREAM_TIMEOUT_MS - 2_000);
   });
 
   it("caps idle recovery at one retry even when failures arrive before the idle bound", async () => {
     providerState.stream.mockImplementation(() =>
-      stream(
-        primary,
-        message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE),
-      ),
+      stream(primary, message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE)),
     );
-    await expect(run(request())).rejects.toThrow(
-      MODEL_STREAM_IDLE_TIMEOUT_MESSAGE,
-    );
+    await expect(run(request())).rejects.toThrow(MODEL_STREAM_IDLE_TIMEOUT_MESSAGE);
     expect(providerState.stream).toHaveBeenCalledTimes(2);
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000,
-    ]);
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000]);
   });
 
   it("recovers idle after a completed tool without replaying the effect", async () => {
@@ -327,16 +288,10 @@ describe("Pi runtime transient model retries", () => {
       )
       .mockImplementationOnce(() => {
         vi.setSystemTime(Date.now() + MODEL_STREAM_IDLE_TIMEOUT_MS);
-        return stream(
-          primary,
-          message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE),
-        );
+        return stream(primary, message(primary, [], "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE));
       })
       .mockImplementation(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Complete." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Complete." }], "stop")),
       );
     expect(await run(input)).toContainEqual({
       type: "text",
@@ -344,9 +299,9 @@ describe("Pi runtime transient model retries", () => {
     });
     expect(input.executeTool).toHaveBeenCalledOnce();
     expect(providerState.stream).toHaveBeenCalledTimes(3);
-    expect(
-      JSON.stringify(providerState.stream.mock.calls[2]?.[1].messages),
-    ).toContain("effect-once");
+    expect(JSON.stringify(providerState.stream.mock.calls[2]?.[1].messages)).toContain(
+      "effect-once",
+    );
   });
 
   it("does not renew the idle recovery budget again for an ordinary timeout", async () => {
@@ -364,26 +319,17 @@ describe("Pi runtime transient model retries", () => {
           : "Request timed out.";
       return stream(primary, message(primary, [], "error", error));
     });
-    await expect(run(request())).rejects.toThrow(
-      MODEL_STREAM_IDLE_TIMEOUT_MESSAGE,
-    );
+    await expect(run(request())).rejects.toThrow(MODEL_STREAM_IDLE_TIMEOUT_MESSAGE);
     expect(providerState.stream).toHaveBeenCalledTimes(2);
     expect(providerState.delay).toHaveBeenCalledOnce();
   });
 
   it("does not recover idle after partial text", async () => {
-    const content: AssistantMessage["content"] = [
-      { type: "text", text: "partial" },
-    ];
+    const content: AssistantMessage["content"] = [{ type: "text", text: "partial" }];
     providerState.stream.mockImplementation(() =>
-      stream(
-        primary,
-        message(primary, content, "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE),
-      ),
+      stream(primary, message(primary, content, "error", MODEL_STREAM_IDLE_TIMEOUT_MESSAGE)),
     );
-    await expect(run(request())).rejects.toThrow(
-      MODEL_STREAM_IDLE_TIMEOUT_MESSAGE,
-    );
+    await expect(run(request())).rejects.toThrow(MODEL_STREAM_IDLE_TIMEOUT_MESSAGE);
     expect(providerState.stream).toHaveBeenCalledOnce();
     expect(providerState.delay).not.toHaveBeenCalled();
   });
@@ -398,17 +344,10 @@ describe("Pi runtime transient model retries", () => {
     "recovers from two pre-output failures with %s and commits one assistant message",
     async (error) => {
       providerState.stream
-        .mockImplementationOnce(() =>
-          stream(primary, message(primary, [], "error", error)),
-        )
-        .mockImplementationOnce(() =>
-          stream(primary, message(primary, [], "error", error)),
-        )
+        .mockImplementationOnce(() => stream(primary, message(primary, [], "error", error)))
+        .mockImplementationOnce(() => stream(primary, message(primary, [], "error", error)))
         .mockImplementation(() =>
-          stream(
-            primary,
-            message(primary, [{ type: "text", text: "Recovered." }], "stop"),
-          ),
+          stream(primary, message(primary, [{ type: "text", text: "Recovered." }], "stop")),
         );
       const appendMessage = vi.fn(async (_entry: AgentMessage) => undefined);
       vi.spyOn(PiJsonlSessionRecorder.prototype, "start").mockResolvedValue({
@@ -420,31 +359,25 @@ describe("Pi runtime transient model retries", () => {
         new PiAgentRuntime({ sessionRoot: "fixture-sessions" }),
       );
       expect(providerState.stream).toHaveBeenCalledTimes(3);
-      expect(providerState.stream.mock.calls.map(([target]) => target)).toEqual(
-        [
-          expect.objectContaining({
-            provider: primary.provider,
-            id: primary.id,
-          }),
-          expect.objectContaining({
-            provider: primary.provider,
-            id: primary.id,
-          }),
-          expect.objectContaining({
-            provider: primary.provider,
-            id: primary.id,
-          }),
-        ],
-      );
+      expect(providerState.stream.mock.calls.map(([target]) => target)).toEqual([
+        expect.objectContaining({
+          provider: primary.provider,
+          id: primary.id,
+        }),
+        expect.objectContaining({
+          provider: primary.provider,
+          id: primary.id,
+        }),
+        expect.objectContaining({
+          provider: primary.provider,
+          id: primary.id,
+        }),
+      ]);
       expect(events.filter((event) => event.type === "text")).toEqual([
         { type: "text", text: "Recovered." },
       ]);
       expect(events.at(-1)).toEqual({ type: "done", text: "Recovered." });
-      expect(
-        appendMessage.mock.calls.filter(
-          ([entry]) => entry.role === "assistant",
-        ),
-      ).toEqual([
+      expect(appendMessage.mock.calls.filter(([entry]) => entry.role === "assistant")).toEqual([
         [
           expect.objectContaining({
             stopReason: "stop",
@@ -452,9 +385,7 @@ describe("Pi runtime transient model retries", () => {
           }),
         ],
       ]);
-      expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-        2_000, 8_000,
-      ]);
+      expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000, 8_000]);
     },
   );
 
@@ -468,11 +399,7 @@ describe("Pi runtime transient model retries", () => {
       stream(primary, message(primary, [], "error", error)),
     );
     await expect(
-      run(
-        request([
-          { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-        ]),
-      ),
+      run(request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }])),
     ).rejects.toThrow(error);
     expect(providerState.stream).toHaveBeenCalledTimes(1);
     expect(providerState.delay).not.toHaveBeenCalled();
@@ -480,17 +407,13 @@ describe("Pi runtime transient model retries", () => {
 
   it("exhausts three retries without a backup and preserves the first provider error", async () => {
     providerState.stream
-      .mockImplementationOnce(() =>
-        stream(primary, message(primary, [], "error", "terminated")),
-      )
+      .mockImplementationOnce(() => stream(primary, message(primary, [], "error", "terminated")))
       .mockImplementation(() =>
         stream(primary, message(primary, [], "error", "HTTP 503 unavailable")),
       );
     await expect(run(request())).rejects.toThrow("terminated");
     expect(providerState.stream).toHaveBeenCalledTimes(4);
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000, 8_000, 20_000,
-    ]);
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000, 8_000, 20_000]);
   });
 
   it.each(["Request timed out.", "Connection error.", "HTTP 503 unavailable"])(
@@ -504,9 +427,7 @@ describe("Pi runtime transient model retries", () => {
       const failure = message(primary, [], "error", error);
       pending.push({ type: "error", reason: "error", error: failure });
       pending.end(failure);
-      expect(await outcome).toEqual(
-        expect.objectContaining({ message: error }),
-      );
+      expect(await outcome).toEqual(expect.objectContaining({ message: error }));
       expect(providerState.stream).toHaveBeenCalledTimes(1);
       expect(providerState.delay).not.toHaveBeenCalled();
     },
@@ -530,16 +451,13 @@ describe("Pi runtime transient model retries", () => {
     });
     const outcome = run(request()).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(MODEL_STREAM_TIMEOUT_MS);
-    expect(
-      providerState.stream.mock.calls.map(([, , options]) => options.timeoutMs),
-    ).toEqual([MODEL_STREAM_TIMEOUT_MS, MODEL_STREAM_TIMEOUT_MS / 2 - 2_000]);
-    expect(await outcome).toEqual(
-      expect.objectContaining({ message: "Request timed out." }),
-    );
-    expect(providerState.stream).toHaveBeenCalledTimes(2);
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000,
+    expect(providerState.stream.mock.calls.map(([, , options]) => options.timeoutMs)).toEqual([
+      MODEL_STREAM_TIMEOUT_MS,
+      MODEL_STREAM_TIMEOUT_MS / 2 - 2_000,
     ]);
+    expect(await outcome).toEqual(expect.objectContaining({ message: "Request timed out." }));
+    expect(providerState.stream).toHaveBeenCalledTimes(2);
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -559,12 +477,8 @@ describe("Pi runtime transient model retries", () => {
     const outcome = run(request()).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(100_000);
     expect(providerState.stream).toHaveBeenCalledTimes(3);
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000, 8_000,
-    ]);
-    expect(await outcome).toEqual(
-      expect.objectContaining({ message: "Request timed out." }),
-    );
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000, 8_000]);
+    expect(await outcome).toEqual(expect.objectContaining({ message: "Request timed out." }));
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -583,17 +497,11 @@ describe("Pi runtime transient model retries", () => {
 
   it("surfaces a non-retryable error encountered after a transient failure", async () => {
     providerState.stream
-      .mockImplementationOnce(() =>
-        stream(primary, message(primary, [], "error", "terminated")),
-      )
-      .mockImplementation(() =>
-        stream(primary, message(primary, [], "error", "invalid api key")),
-      );
+      .mockImplementationOnce(() => stream(primary, message(primary, [], "error", "terminated")))
+      .mockImplementation(() => stream(primary, message(primary, [], "error", "invalid api key")));
     await expect(run(request())).rejects.toThrow("invalid api key");
     expect(providerState.stream).toHaveBeenCalledTimes(2);
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000,
-    ]);
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000]);
   });
 
   it.each([
@@ -602,30 +510,25 @@ describe("Pi runtime transient model retries", () => {
     "Request timed out.",
     "Connection error.",
     MODEL_STREAM_IDLE_TIMEOUT_MESSAGE,
-  ])(
-    "retries a tool call cut mid-write by %s without running it",
-    async (error) => {
-      const failure = message(primary, [], "error", error);
-      providerState.stream.mockImplementation(() => {
-        const result = new AssistantMessageEventStream();
-        result.push({ type: "start", partial: failure });
-        result.push({
-          type: "toolcall_start",
-          contentIndex: 0,
-          partial: failure,
-        });
-        result.push({ type: "error", reason: "error", error: failure });
-        result.end(failure);
-        return result;
+  ])("retries a tool call cut mid-write by %s without running it", async (error) => {
+    const failure = message(primary, [], "error", error);
+    providerState.stream.mockImplementation(() => {
+      const result = new AssistantMessageEventStream();
+      result.push({ type: "start", partial: failure });
+      result.push({
+        type: "toolcall_start",
+        contentIndex: 0,
+        partial: failure,
       });
-      const input = request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]);
-      await expect(run(input)).rejects.toThrow(error);
-      expect(providerState.stream.mock.calls.length).toBeGreaterThan(1);
-      expect(input.executeTool).not.toHaveBeenCalled();
-    },
-  );
+      result.push({ type: "error", reason: "error", error: failure });
+      result.end(failure);
+      return result;
+    });
+    const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
+    await expect(run(input)).rejects.toThrow(error);
+    expect(providerState.stream.mock.calls.length).toBeGreaterThan(1);
+    expect(input.executeTool).not.toHaveBeenCalled();
+  });
 
   it("retries the same model for a helper agent without configured backups", async () => {
     const input = request();
@@ -659,23 +562,15 @@ describe("Pi runtime transient model retries", () => {
           ),
         ),
       )
-      .mockImplementationOnce(() =>
-        stream(primary, message(primary, [], "error", "terminated")),
-      )
+      .mockImplementationOnce(() => stream(primary, message(primary, [], "error", "terminated")))
       .mockImplementationOnce(() =>
         stream(primary, message(primary, [], "error", "503 overloaded")),
       )
       .mockImplementationOnce(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Helper result." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Helper result." }], "stop")),
       )
       .mockImplementation(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Complete." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Complete." }], "stop")),
       );
     const events = await run(input);
     expect(providerState.stream).toHaveBeenCalledTimes(5);
@@ -687,9 +582,7 @@ describe("Pi runtime transient model retries", () => {
       }),
     );
     expect(events.at(-1)).toEqual({ type: "done", text: "Complete." });
-    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([
-      2_000, 8_000,
-    ]);
+    expect(providerState.delay.mock.calls.map(([delay]) => delay)).toEqual([2_000, 8_000]);
   });
 
   it("runs a whole tool call that arrived before the stream was cut, then carries on", async () => {
@@ -700,12 +593,7 @@ describe("Pi runtime transient model retries", () => {
       arguments: { value: "kept" },
     };
     const cutAfterCall = () => {
-      const failed = message(
-        primary,
-        [call],
-        "error",
-        "Stream ended without finish_reason",
-      );
+      const failed = message(primary, [call], "error", "Stream ended without finish_reason");
       const result = new AssistantMessageEventStream();
       result.push({
         type: "start",
@@ -733,10 +621,7 @@ describe("Pi runtime transient model retries", () => {
     providerState.stream
       .mockImplementationOnce(cutAfterCall)
       .mockImplementation(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Done." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
       );
     const input = request();
     const events = await run(input);
@@ -762,9 +647,7 @@ describe("Pi runtime transient model retries", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(providerState.stream).toHaveBeenCalledTimes(index + 2);
     }
-    expect(await outcome).toEqual(
-      expect.objectContaining({ message: "429 rate limit" }),
-    );
+    expect(await outcome).toEqual(expect.objectContaining({ message: "429 rate limit" }));
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -779,8 +662,7 @@ describe("Pi runtime transient model retries", () => {
     "stops promptly when the $source signal aborts during $error backoff",
     async ({ source, error }) => {
       vi.useFakeTimers();
-      const { abortableDelay } =
-        await vi.importActual<typeof Core>("@argo/core");
+      const { abortableDelay } = await vi.importActual<typeof Core>("@argo/core");
       providerState.delay.mockImplementation(abortableDelay);
       providerState.stream.mockImplementation(() =>
         stream(primary, message(primary, [], "error", error)),
@@ -824,14 +706,10 @@ describe("Pi runtime ordered model fallback", () => {
       const input = request();
       if (backups === "absent") delete input.fallbackModels;
       const initialRun = run(input);
-      await vi.waitFor(() =>
-        expect(providerState.stream).toHaveBeenCalledOnce(),
-      );
+      await vi.waitFor(() => expect(providerState.stream).toHaveBeenCalledOnce());
       const agentOptions = providerState.agentOptions;
       if (!agentOptions) throw new Error("Agent was not created");
-      expect(await agentOptions.getApiKey?.(primary.provider)).toBe(
-        "fake-primary-key",
-      );
+      expect(await agentOptions.getApiKey?.(primary.provider)).toBe("fake-primary-key");
 
       const upstream = new AssistantMessageEventStream();
       providerState.stream.mockReturnValue(upstream);
@@ -879,11 +757,7 @@ describe("Pi runtime ordered model fallback", () => {
         error: failure,
       });
       expect(await response.result()).toBe(failure);
-      const initialMessage = message(
-        primary,
-        [{ type: "text", text: "healthy" }],
-        "stop",
-      );
+      const initialMessage = message(primary, [{ type: "text", text: "healthy" }], "stop");
       initialStream.push({
         type: "done",
         reason: "stop",
@@ -906,17 +780,11 @@ describe("Pi runtime ordered model fallback", () => {
         expires: Date.now() + 60_000,
       },
     };
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(
-          target,
-          message(target, [{ type: "text", text: "answer" }], "stop"),
-        ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [{ type: "text", text: "answer" }], "stop")),
     );
     await run(input);
-    expect(
-      await providerState.agentOptions?.getApiKey?.(primary.provider),
-    ).toBeUndefined();
+    expect(await providerState.agentOptions?.getApiKey?.(primary.provider)).toBeUndefined();
     expect(providerState.stream.mock.lastCall?.[2]).toMatchObject({
       apiKey: undefined,
     });
@@ -930,14 +798,10 @@ describe("Pi runtime ordered model fallback", () => {
     );
     vi.stubEnv("OPENROUTER_API_KEY", "fake-process-key");
     try {
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          target.provider === primary.provider
-            ? stream(target, message(target, [], "error", "429 rate limit"))
-            : stream(
-                target,
-                message(target, [{ type: "text", text: "backup" }], "stop"),
-              ),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        target.provider === primary.provider
+          ? stream(target, message(target, [], "error", "429 rate limit"))
+          : stream(target, message(target, [{ type: "text", text: "backup" }], "stop")),
       );
       await run(
         request([
@@ -965,15 +829,9 @@ describe("Pi runtime ordered model fallback", () => {
   it.each([false, true])(
     "bills configured model ids with switched=%s despite provider response ids",
     async (switched) => {
-      const beforeCall = vi.fn<ModelCallObserver["beforeCall"]>(
-        async () => "reservation",
-      );
-      const afterCall = vi.fn<ModelCallObserver["afterCall"]>(
-        async () => undefined,
-      );
-      const onUsage = vi.fn<NonNullable<AgentRunRequest["onUsage"]>>(
-        async () => undefined,
-      );
+      const beforeCall = vi.fn<ModelCallObserver["beforeCall"]>(async () => "reservation");
+      const afterCall = vi.fn<ModelCallObserver["afterCall"]>(async () => undefined);
+      const onUsage = vi.fn<NonNullable<AgentRunRequest["onUsage"]>>(async () => undefined);
       const input = request(
         switched
           ? [
@@ -986,21 +844,19 @@ describe("Pi runtime ordered model fallback", () => {
           : [],
       );
       input.onUsage = onUsage;
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) => {
-          const failure = switched && target.provider === primary.provider;
-          const result = message(
-            target,
-            failure ? [] : [{ type: "text", text: "answer" }],
-            failure ? "error" : "stop",
-            failure ? "429 rate limit" : undefined,
-          );
-          result.provider = "reported-provider";
-          result.model = "reported-model";
-          result.responseModel = "reported-model-2026-10-08";
-          return stream(target, result);
-        },
-      );
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+        const failure = switched && target.provider === primary.provider;
+        const result = message(
+          target,
+          failure ? [] : [{ type: "text", text: "answer" }],
+          failure ? "error" : "stop",
+          failure ? "429 rate limit" : undefined,
+        );
+        result.provider = "reported-provider";
+        result.model = "reported-model";
+        result.responseModel = "reported-model-2026-10-08";
+        return stream(target, result);
+      });
       const events = await run(
         input,
         [],
@@ -1041,9 +897,7 @@ describe("Pi runtime ordered model fallback", () => {
   it.each(["reservation", "accounting"])(
     "does not fail over on a local %s timeout",
     async (phase) => {
-      const input = request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]);
+      const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
       const localError = new Error("503 local billing timeout");
       const beforeCall = vi.fn<ModelCallObserver["beforeCall"]>(async () => {
         if (phase === "reservation") throw localError;
@@ -1053,12 +907,8 @@ describe("Pi runtime ordered model fallback", () => {
         input.onUsage = async () => {
           throw localError;
         };
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          stream(
-            target,
-            message(target, [], "error", "429 provider rate limit"),
-          ),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        stream(target, message(target, [], "error", "429 provider rate limit")),
       );
       await expect(
         run(
@@ -1069,28 +919,18 @@ describe("Pi runtime ordered model fallback", () => {
           }),
         ),
       ).rejects.toThrow(/local billing timeout/);
-      expect(providerState.stream).toHaveBeenCalledTimes(
-        phase === "reservation" ? 0 : 1,
-      );
+      expect(providerState.stream).toHaveBeenCalledTimes(phase === "reservation" ? 0 : 1);
       expect(beforeCall).toHaveBeenCalledTimes(1);
     },
   );
 
   it("advances after a provider stream throws before output", async () => {
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        if (target.provider === primary.provider)
-          throw new Error("503 provider unavailable");
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "backup answer" }], "stop"),
-        );
-      },
-    );
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider === primary.provider) throw new Error("503 provider unavailable");
+      return stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
+    });
     const events = await run(
-      request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]),
+      request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
     );
     expect(events).toContainEqual({ type: "text", text: "backup answer" });
     expect(providerState.stream).toHaveBeenCalledTimes(2);
@@ -1099,20 +939,12 @@ describe("Pi runtime ordered model fallback", () => {
   it("completes on the backup when the primary throws a Kimi 403 usage-limit error", async () => {
     const kimiUsageLimit =
       '403 {"error":{"type":"permission_error","message":"You\'ve reached your 5-hour usage limit. Your quota will reset when the current 5-hour window ends. To continue now, purchase extra usage or upgrade your plan: https://www.kimi.com/membership/subscription?tab=quota"},"type":"error"}';
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        if (target.provider === primary.provider)
-          throw new Error(kimiUsageLimit);
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "backup answer" }], "stop"),
-        );
-      },
-    );
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider === primary.provider) throw new Error(kimiUsageLimit);
+      return stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
+    });
     const events = await run(
-      request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]),
+      request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
     );
     expect(events).toContainEqual({ type: "text", text: "backup answer" });
     expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
@@ -1122,23 +954,13 @@ describe("Pi runtime ordered model fallback", () => {
   it("completes on the backup when the primary reports a ChatGPT usage limit", async () => {
     const chatGptUsageLimit =
       "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.";
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", chatGptUsageLimit))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "backup answer" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", chatGptUsageLimit))
+        : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
     );
     const events = await run(
-      request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]),
+      request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
     );
     expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
     expect(providerState.stream).toHaveBeenCalledTimes(2);
@@ -1148,23 +970,13 @@ describe("Pi runtime ordered model fallback", () => {
   it("uses the configured backup for an explicit insufficient-balance error", async () => {
     const balanceError =
       '402: {"message":"Insufficient Balance","type":"insufficient_balance_error","code":"invalid_request_error"}';
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", balanceError))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "backup answer" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", balanceError))
+        : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
     );
     const events = await run(
-      request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]),
+      request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
     );
     expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
     expect(providerState.stream).toHaveBeenCalledTimes(2);
@@ -1177,32 +989,19 @@ describe("Pi runtime ordered model fallback", () => {
       '400 {"type":"error","error":{"type":"invalid_request_error","message":"You have insufficient credits to make this request. Please purchase more credits to continue using the service."}}',
     ],
     ["403 quota exceeded", "403 Quota exceeded for this account."],
-  ])(
-    "moves to the configured backup on an exhausted account: %s",
-    async (_label, error) => {
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          target.provider === primary.provider
-            ? stream(target, message(target, [], "error", error))
-            : stream(
-                target,
-                message(
-                  target,
-                  [{ type: "text", text: "backup answer" }],
-                  "stop",
-                ),
-              ),
-      );
-      const events = await run(
-        request([
-          { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-        ]),
-      );
-      expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
-      expect(providerState.stream).toHaveBeenCalledTimes(2);
-      expect(providerState.delay).not.toHaveBeenCalled();
-    },
-  );
+  ])("moves to the configured backup on an exhausted account: %s", async (_label, error) => {
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", error))
+        : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
+    );
+    const events = await run(
+      request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
+    );
+    expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
+    expect(providerState.stream).toHaveBeenCalledTimes(2);
+    expect(providerState.delay).not.toHaveBeenCalled();
+  });
 
   it.each([
     '401 {"type":"error","error":{"type":"authentication_error","message":"OAuth access token has been revoked."}}',
@@ -1211,51 +1010,38 @@ describe("Pi runtime ordered model fallback", () => {
   ])(
     "moves to the configured backup without a retry on a rejected credential: %s",
     async (error) => {
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          target.provider === primary.provider
-            ? stream(target, message(target, [], "error", error))
-            : stream(
-                target,
-                message(
-                  target,
-                  [{ type: "text", text: "backup answer" }],
-                  "stop",
-                ),
-              ),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        target.provider === primary.provider
+          ? stream(target, message(target, [], "error", error))
+          : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
       );
       const events = await run(
-        request([
-          { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-        ]),
+        request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
       );
       expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
-      expect(
-        providerState.stream.mock.calls.map(([target]) => target.provider),
-      ).toEqual([primary.provider, backupA.provider]);
+      expect(providerState.stream.mock.calls.map(([target]) => target.provider)).toEqual([
+        primary.provider,
+        backupA.provider,
+      ]);
       expect(providerState.delay).not.toHaveBeenCalled();
     },
   );
 
   it("fails on a rejected credential without retrying when no backup is configured", async () => {
     const error = "401 OAuth access token has been revoked.";
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(target, message(target, [], "error", error)),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [], "error", error)),
     );
     await expect(run(request())).rejects.toThrow(error);
     expect(providerState.stream).toHaveBeenCalledTimes(1);
     expect(providerState.delay).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "400 invalid_request_error: Invalid parameter: credits must be a positive integer.",
-  ])(
+  it.each(["400 invalid_request_error: Invalid parameter: credits must be a positive integer."])(
     "does not switch to the backup on a non-exhaustion 4xx: %s",
     async (error) => {
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          stream(target, message(target, [], "error", error)),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        stream(target, message(target, [], "error", error)),
       );
       await expect(
         run(
@@ -1268,9 +1054,9 @@ describe("Pi runtime ordered model fallback", () => {
           ]),
         ),
       ).rejects.toThrow();
-      expect(
-        providerState.stream.mock.calls.map(([target]) => target.provider),
-      ).toEqual([primary.provider]);
+      expect(providerState.stream.mock.calls.map(([target]) => target.provider)).toEqual([
+        primary.provider,
+      ]);
     },
   );
 
@@ -1288,10 +1074,7 @@ describe("Pi runtime ordered model fallback", () => {
         ),
       )
       .mockImplementation(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Recovered." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Recovered." }], "stop")),
       );
     const events = await run(request());
     expect(providerState.stream).toHaveBeenCalledTimes(2);
@@ -1333,15 +1116,9 @@ describe("Pi runtime ordered model fallback", () => {
         const targetModel = {
           ...primary,
           provider,
-          api:
-            provider === "openai-codex"
-              ? ("openai-codex-responses" as const)
-              : primary.api,
+          api: provider === "openai-codex" ? ("openai-codex-responses" as const) : primary.api,
         };
-        providerState.models.set(
-          `${targetModel.provider}/${targetModel.id}`,
-          targetModel,
-        );
+        providerState.models.set(`${targetModel.provider}/${targetModel.id}`, targetModel);
         let primaryCalls = 0;
         providerState.stream.mockImplementation(
           (
@@ -1349,17 +1126,11 @@ describe("Pi runtime ordered model fallback", () => {
             _ctx: unknown,
             options: {
               signal: AbortSignal;
-              onResponse?: (
-                response: Response,
-                model: Model<"openai-completions">,
-              ) => void;
+              onResponse?: (response: Response, model: Model<"openai-completions">) => void;
             },
           ) => {
             if (target.provider !== targetModel.provider || primaryCalls++ > 0)
-              return stream(
-                target,
-                message(target, [{ type: "text", text: "recovered" }], "stop"),
-              );
+              return stream(target, message(target, [{ type: "text", text: "recovered" }], "stop"));
             const result = new AssistantMessageEventStream();
             options.onResponse?.(new Response(null, { status: 200 }), target);
             options.signal.addEventListener("abort", () => {
@@ -1430,9 +1201,7 @@ describe("Pi runtime ordered model fallback", () => {
     const events: AgentRuntimeEvent[] = [];
     await expect(
       run(
-        request([
-          { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-        ]),
+        request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]),
         events,
         new PiAgentRuntime({ sessionRoot: "fixture-sessions" }),
       ),
@@ -1457,9 +1226,7 @@ describe("Pi runtime ordered model fallback", () => {
       "503 unavailable",
     );
     providerState.stream.mockImplementation(() => stream(primary, failure));
-    const input = request([
-      { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-    ]);
+    const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
     input.onUsage = async () => {
       throw new Error("local accounting timeout");
     };
@@ -1469,11 +1236,7 @@ describe("Pi runtime ordered model fallback", () => {
     });
     const events: AgentRuntimeEvent[] = [];
     await expect(
-      run(
-        input,
-        events,
-        new PiAgentRuntime({ sessionRoot: "fixture-sessions" }),
-      ),
+      run(input, events, new PiAgentRuntime({ sessionRoot: "fixture-sessions" })),
     ).rejects.toThrow(/local accounting timeout/);
     expect(providerState.stream).toHaveBeenCalledTimes(1);
     expect(appendMessage).toHaveBeenCalledWith(
@@ -1490,10 +1253,7 @@ describe("Pi runtime ordered model fallback", () => {
     let primaryCalls = 0;
     let backupContext: { messages?: unknown[] } | undefined;
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        context: { messages?: unknown[] },
-      ) => {
+      (target: Model<"openai-completions">, context: { messages?: unknown[] }) => {
         if (target.provider === primary.provider) {
           primaryCalls += 1;
           if (primaryCalls === 1) {
@@ -1546,16 +1306,8 @@ describe("Pi runtime ordered model fallback", () => {
   });
 
   it("keeps the primary on a healthy response and leaves an empty chain unchanged", async () => {
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(
-          target,
-          message(
-            target,
-            [{ type: "text", text: "Primary response." }],
-            "stop",
-          ),
-        ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [{ type: "text", text: "Primary response." }], "stop")),
     );
 
     const events = await run(request());
@@ -1598,18 +1350,11 @@ describe("Pi runtime ordered model fallback", () => {
     const apiKeys: Array<string | undefined> = [];
     let backupCalls = 0;
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        _context: unknown,
-        options?: { apiKey?: string },
-      ) => {
+      (target: Model<"openai-completions">, _context: unknown, options?: { apiKey?: string }) => {
         providers.push(target.provider);
         apiKeys.push(options?.apiKey);
         if (target.provider === primary.provider) {
-          return stream(
-            target,
-            message(target, [], "error", "429 rate_limit_error"),
-          );
+          return stream(target, message(target, [], "error", "429 rate_limit_error"));
         }
         backupCalls += 1;
         if (backupCalls === 1) {
@@ -1629,10 +1374,7 @@ describe("Pi runtime ordered model fallback", () => {
             ),
           );
         }
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "Complete." }], "stop"),
-        );
+        return stream(target, message(target, [{ type: "text", text: "Complete." }], "stop"));
       },
     );
 
@@ -1681,27 +1423,16 @@ describe("Pi runtime ordered model fallback", () => {
     const backupKeys: Array<string | undefined> = [];
     let backupCalls = 0;
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        _context: unknown,
-        options?: { apiKey?: string },
-      ) => {
+      (target: Model<"openai-completions">, _context: unknown, options?: { apiKey?: string }) => {
         if (target.provider === primary.provider) {
-          return stream(
-            target,
-            message(target, [], "error", "429 rate_limit_error"),
-          );
+          return stream(target, message(target, [], "error", "429 rate_limit_error"));
         }
         backupCalls += 1;
         backupKeys.push(options?.apiKey);
         if (backupCalls !== 1) {
-          return stream(
-            target,
-            message(target, [{ type: "text", text: "Complete." }], "stop"),
-          );
+          return stream(target, message(target, [{ type: "text", text: "Complete." }], "stop"));
         }
-        const credentialStore = providerState
-          .credentialStores[0] as CredentialStore;
+        const credentialStore = providerState.credentialStores[0] as CredentialStore;
         const response = message(
           target,
           [
@@ -1717,12 +1448,10 @@ describe("Pi runtime ordered model fallback", () => {
         const output = new AssistantMessageEventStream();
         void (async () => {
           await credentialStore.modify(backupA.provider, async (current) => {
-            if (current?.type !== "oauth")
-              throw new Error("OAuth credential missing in fixture");
+            if (current?.type !== "oauth") throw new Error("OAuth credential missing in fixture");
             return { ...current, access: "backup-access-after-refresh" };
           });
-          for await (const event of stream(target, response))
-            output.push(event);
+          for await (const event of stream(target, response)) output.push(event);
           output.end(response);
         })();
         return output;
@@ -1736,43 +1465,28 @@ describe("Pi runtime ordered model fallback", () => {
       "backup-access-after-refresh",
       "backup-access-after-refresh",
     ]);
-    expect(JSON.stringify(events)).not.toContain(
-      "backup-access-before-refresh",
-    );
+    expect(JSON.stringify(events)).not.toContain("backup-access-before-refresh");
     expect(JSON.stringify(events)).not.toContain("backup-access-after-refresh");
   });
 
   it("persists the selected model before streaming from the backup", async () => {
-    const input = request([
-      { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-    ]);
+    const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
     let modelChangePersisted = false;
     input.onModelChange = vi.fn(async () => {
       await Promise.resolve();
       modelChangePersisted = true;
     });
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        if (target.provider === primary.provider) {
-          return stream(
-            target,
-            message(target, [], "error", "429 rate_limit_error"),
-          );
-        }
-        expect(modelChangePersisted).toBe(true);
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "backup response" }], "stop"),
-        );
-      },
-    );
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider === primary.provider) {
+        return stream(target, message(target, [], "error", "429 rate_limit_error"));
+      }
+      expect(modelChangePersisted).toBe(true);
+      return stream(target, message(target, [{ type: "text", text: "backup response" }], "stop"));
+    });
 
     const events = await run(input);
 
-    expect(input.onModelChange).toHaveBeenCalledExactlyOnceWith(
-      backupA.provider,
-      backupA.id,
-    );
+    expect(input.onModelChange).toHaveBeenCalledExactlyOnceWith(backupA.provider, backupA.id);
     expect(events.filter((event) => event.type === "progress")).toEqual([]);
   });
 
@@ -1804,10 +1518,7 @@ describe("Pi runtime ordered model fallback", () => {
     providerState.stream.mockImplementation(
       (target: Model<"openai-completions">, context: Context) => {
         if (target.provider === primary.provider)
-          return stream(
-            target,
-            message(target, [], "error", "429 rate_limit_error"),
-          );
+          return stream(target, message(target, [], "error", "429 rate_limit_error"));
         counts.push(
           context.messages.reduce(
             (total, item) =>
@@ -1835,10 +1546,7 @@ describe("Pi runtime ordered model fallback", () => {
                 "toolUse",
               ),
             )
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "Done" }], "stop"),
-            );
+          : stream(target, message(target, [{ type: "text", text: "Done" }], "stop"));
       },
     );
     await run(input);
@@ -1855,9 +1563,7 @@ describe("Pi runtime ordered model fallback", () => {
     );
     providerState.stream.mockImplementation(() => stream(primary, failure));
     const events: AgentRuntimeEvent[] = [];
-    await expect(run(request(), events)).rejects.toThrow(
-      /429 rate_limit_error/,
-    );
+    await expect(run(request(), events)).rejects.toThrow(/429 rate_limit_error/);
     expect(events).toContainEqual({ type: "text", text: "partial answer" });
     expect(providerState.stream).toHaveBeenCalledTimes(1);
   });
@@ -1871,35 +1577,28 @@ describe("Pi runtime ordered model fallback", () => {
         "error",
         "429 insufficient_quota",
       );
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) => {
-          if (target.provider === primary.provider) {
-            const result = new AssistantMessageEventStream();
-            const partial = { ...targetMessage, content: [] };
-            result.push({ type: "start", partial });
-            result.push({ type: "text_start", contentIndex: 0, partial });
-            result.push({
-              type: "text_delta",
-              contentIndex: 0,
-              delta: "partial",
-              partial: {
-                ...targetMessage,
-                content: [{ type: "text", text: "partial" }],
-              },
-            });
-            const terminal = emptyTerminal
-              ? { ...targetMessage, content: [] }
-              : targetMessage;
-            result.push({ type: "error", reason: "error", error: terminal });
-            result.end(terminal);
-            return result;
-          }
-          return stream(
-            target,
-            message(target, [{ type: "text", text: "must not run" }], "stop"),
-          );
-        },
-      );
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+        if (target.provider === primary.provider) {
+          const result = new AssistantMessageEventStream();
+          const partial = { ...targetMessage, content: [] };
+          result.push({ type: "start", partial });
+          result.push({ type: "text_start", contentIndex: 0, partial });
+          result.push({
+            type: "text_delta",
+            contentIndex: 0,
+            delta: "partial",
+            partial: {
+              ...targetMessage,
+              content: [{ type: "text", text: "partial" }],
+            },
+          });
+          const terminal = emptyTerminal ? { ...targetMessage, content: [] } : targetMessage;
+          result.push({ type: "error", reason: "error", error: terminal });
+          result.end(terminal);
+          return result;
+        }
+        return stream(target, message(target, [{ type: "text", text: "must not run" }], "stop"));
+      });
 
       const appendMessage = vi.fn(async () => undefined);
       vi.spyOn(PiJsonlSessionRecorder.prototype, "start").mockResolvedValue({
@@ -1944,18 +1643,12 @@ describe("Pi runtime ordered model fallback", () => {
       "error",
       "429 rate_limit_error",
     );
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, failure)
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "must not run" }], "stop"),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, failure)
+        : stream(target, message(target, [{ type: "text", text: "must not run" }], "stop")),
     );
-    const input = request([
-      { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-    ]);
+    const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
     const events: Array<{ type: string; text?: string }> = [];
     const runtime = new PiAgentRuntime();
     const consume = async () => {
@@ -2015,17 +1708,11 @@ describe("Pi runtime ordered model fallback", () => {
     let primaryCalls = 0;
     const backupImageCounts: number[] = [];
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        context: { messages?: unknown[] },
-      ) => {
+      (target: Model<"openai-completions">, context: { messages?: unknown[] }) => {
         if (target.provider === primary.provider) {
           primaryCalls += 1;
           if (primaryCalls > 3)
-            return stream(
-              target,
-              message(target, [], "error", "429 rate_limit_error"),
-            );
+            return stream(target, message(target, [], "error", "429 rate_limit_error"));
           const call = {
             type: "toolCall" as const,
             id: `observe-${primaryCalls}`,
@@ -2035,10 +1722,7 @@ describe("Pi runtime ordered model fallback", () => {
           return stream(target, message(target, [call], "toolUse"));
         }
         backupImageCounts.push(countContextImages(context));
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "backup answer" }], "stop"),
-        );
+        return stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
       },
     );
 
@@ -2085,15 +1769,9 @@ describe("Pi runtime ordered model fallback", () => {
     const backupImageCounts: number[] = [];
     let backupCalls = 0;
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        context: { messages?: unknown[] },
-      ) => {
+      (target: Model<"openai-completions">, context: { messages?: unknown[] }) => {
         if (target.provider === primary.provider) {
-          return stream(
-            target,
-            message(target, [], "error", "429 rate_limit_error"),
-          );
+          return stream(target, message(target, [], "error", "429 rate_limit_error"));
         }
         backupCalls += 1;
         backupImageCounts.push(countContextImages(context));
@@ -2106,10 +1784,7 @@ describe("Pi runtime ordered model fallback", () => {
           };
           return stream(target, message(target, [call], "toolUse"));
         }
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "done looking" }], "stop"),
-        );
+        return stream(target, message(target, [{ type: "text", text: "done looking" }], "stop"));
       },
     );
 
@@ -2135,28 +1810,13 @@ describe("Pi runtime ordered model fallback", () => {
   ])(
     "does not switch when the terminal error contains partial $label without deltas",
     async ({ content, label }) => {
-      const failure = message(
-        primary,
-        content,
-        "error",
-        "429 rate_limit_error",
+      const failure = message(primary, content, "error", "429 rate_limit_error");
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        target.provider === primary.provider
+          ? stream(target, failure)
+          : stream(target, message(target, [{ type: "text", text: "must not run" }], "stop")),
       );
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          target.provider === primary.provider
-            ? stream(target, failure)
-            : stream(
-                target,
-                message(
-                  target,
-                  [{ type: "text", text: "must not run" }],
-                  "stop",
-                ),
-              ),
-      );
-      const input = request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-      ]);
+      const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
       const events: Array<{ type: string; text?: string }> = [];
       const runtime = new PiAgentRuntime();
       const consume = async () => {
@@ -2195,28 +1855,22 @@ describe("Pi runtime ordered model fallback", () => {
       throw new Error("tool permission denied");
     });
     let primaryCalls = 0;
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        primaryCalls += 1;
-        if (primaryCalls === 1) {
-          const call = {
-            type: "toolCall" as const,
-            id: "failed-tool",
-            name: "write_effect",
-            arguments: { value: "denied" },
-          };
-          return stream(target, message(target, [call], "toolUse"));
-        }
-        return stream(
-          target,
-          message(
-            target,
-            [{ type: "text", text: "The tool was denied." }],
-            "stop",
-          ),
-        );
-      },
-    );
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      primaryCalls += 1;
+      if (primaryCalls === 1) {
+        const call = {
+          type: "toolCall" as const,
+          id: "failed-tool",
+          name: "write_effect",
+          arguments: { value: "denied" },
+        };
+        return stream(target, message(target, [call], "toolUse"));
+      }
+      return stream(
+        target,
+        message(target, [{ type: "text", text: "The tool was denied." }], "stop"),
+      );
+    });
 
     await run(input);
 
@@ -2238,14 +1892,12 @@ describe("Pi runtime ordered model fallback", () => {
         provider,
         id,
         apiKey:
-          outcome === "skipped" ||
-          (outcome === "mixed" && provider === backupA.provider)
+          outcome === "skipped" || (outcome === "mixed" && provider === backupA.provider)
             ? undefined
             : "fake-backup-key",
       });
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          stream(target, message(target, [], "error", "429 quota exhausted")),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        stream(target, message(target, [], "error", "429 quota exhausted")),
       );
       const error = await run(input).then(
         () => undefined,
@@ -2257,9 +1909,7 @@ describe("Pi runtime ordered model fallback", () => {
         modelFallbackVersion: 1,
         primaryError: "429 quota exhausted",
       });
-      expect(
-        diagnostic.backups.map((backup: { status: string }) => backup.status),
-      ).toEqual(
+      expect(diagnostic.backups.map((backup: { status: string }) => backup.status)).toEqual(
         outcome === "mixed" ? ["skipped", "failed"] : [outcome, outcome],
       );
       expect(normalizeRunError(error!.message).summary).not.toBe(
@@ -2285,25 +1935,20 @@ describe("Pi runtime ordered model fallback", () => {
       { provider: backupB.provider, id: backupB.id },
     ]);
     input.resolveFallbackModel = async (provider, id) => {
-      if (provider === backupB.provider)
-        throw new Error("fake-private-credential-diagnostic");
+      if (provider === backupB.provider) throw new Error("fake-private-credential-diagnostic");
       return { provider, id, apiKey: "fake-backup-key", thinkingLevel: "low" };
     };
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(target, message(target, [], "error", "429 quota exhausted")),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [], "error", "429 quota exhausted")),
     );
     const error = await run(input).catch((error: Error) => error);
-    expect((error as Error).message).not.toContain(
-      "fake-private-credential-diagnostic",
-    );
+    expect((error as Error).message).not.toContain("fake-private-credential-diagnostic");
     expect(JSON.parse((error as Error).message).backups).toEqual([
       {
         provider: backupA.provider,
         modelId: backupA.id,
         status: "skipped",
-        reason:
-          "The backup model does not support the requested thinking level.",
+        reason: "The backup model does not support the requested thinking level.",
       },
       {
         provider: backupB.provider,
@@ -2325,36 +1970,28 @@ describe("Pi runtime ordered model fallback", () => {
         apiKey: recovered === "backup" ? "fake-backup-key" : undefined,
       });
       let calls = 0;
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) => {
-          calls += 1;
-          if (calls === 1)
-            return stream(
-              target,
-              message(target, [], "error", "503 Service unavailable"),
-            );
-          if (calls === 2)
-            return stream(
-              target,
-              message(
-                target,
-                [
-                  {
-                    type: "toolCall",
-                    id: "recovered-tool",
-                    name: "write_effect",
-                    arguments: { value: "write once" },
-                  },
-                ],
-                "toolUse",
-              ),
-            );
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+        calls += 1;
+        if (calls === 1)
+          return stream(target, message(target, [], "error", "503 Service unavailable"));
+        if (calls === 2)
           return stream(
             target,
-            message(target, [], "error", "400 Invalid request"),
+            message(
+              target,
+              [
+                {
+                  type: "toolCall",
+                  id: "recovered-tool",
+                  name: "write_effect",
+                  arguments: { value: "write once" },
+                },
+              ],
+              "toolUse",
+            ),
           );
-        },
-      );
+        return stream(target, message(target, [], "error", "400 Invalid request"));
+      });
       await expect(run(input)).rejects.toThrow(/^400 Invalid request$/);
       expect(calls).toBe(3);
       expect(input.executeTool).toHaveBeenCalledTimes(1);
@@ -2373,9 +2010,8 @@ describe("Pi runtime ordered model fallback", () => {
       { name: "first.png", mimeType: "image/png", data: new Uint8Array([1]) },
       { name: "second.png", mimeType: "image/png", data: new Uint8Array([2]) },
     ];
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(target, message(target, [], "error", "429 quota exhausted")),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [], "error", "429 quota exhausted")),
     );
     const error = await run(input).catch((error: Error) => error);
     expect(JSON.parse((error as Error).message).backups).toEqual([
@@ -2390,24 +2026,19 @@ describe("Pi runtime ordered model fallback", () => {
   });
 
   it("retains the primary failure when a backup fails for a different reason", async () => {
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(
+        target,
+        message(
           target,
-          message(
-            target,
-            [],
-            "error",
-            target.provider === primary.provider
-              ? "429 quota exhausted"
-              : "400 Invalid request",
-          ),
+          [],
+          "error",
+          target.provider === primary.provider ? "429 quota exhausted" : "400 Invalid request",
         ),
+      ),
     );
     const error = await run(
-      request([
-        { provider: backupA.provider, id: backupA.id, apiKey: "fake-backup" },
-      ]),
+      request([{ provider: backupA.provider, id: backupA.id, apiKey: "fake-backup" }]),
     ).catch((error: Error) => error);
     const diagnostic = JSON.parse((error as Error).message);
     expect(diagnostic.primaryError).toBe("429 quota exhausted");
@@ -2418,19 +2049,16 @@ describe("Pi runtime ordered model fallback", () => {
   });
 
   it("does not claim exhaustion when an error leaves an untried backup", async () => {
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(
+        target,
+        message(
           target,
-          message(
-            target,
-            [],
-            "error",
-            target.provider === primary.provider
-              ? "429 quota exhausted"
-              : "400 Invalid request",
-          ),
+          [],
+          "error",
+          target.provider === primary.provider ? "429 quota exhausted" : "400 Invalid request",
         ),
+      ),
     );
     const error = await run(
       request([
@@ -2443,9 +2071,8 @@ describe("Pi runtime ordered model fallback", () => {
   });
 
   it("tries each backup once in order, then retries the last before surfacing exhaustion", async () => {
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(target, message(target, [], "error", "529 overloaded_error")),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [], "error", "529 overloaded_error")),
     );
 
     await expect(
@@ -2479,11 +2106,7 @@ describe("Pi runtime ordered model fallback", () => {
       providerState.stream.mock.calls.map(
         ([target]) => (target as Model<"openai-completions">).provider,
       ),
-    ).toEqual([
-      primary.provider,
-      backupA.provider,
-      ...Array<string>(4).fill(backupB.provider),
-    ]);
+    ).toEqual([primary.provider, backupA.provider, ...Array<string>(4).fill(backupB.provider)]);
   });
 
   it("skips a backup that cannot fit the actual prompt and selects the next smaller-than-primary fit", async () => {
@@ -2492,14 +2115,10 @@ describe("Pi runtime ordered model fallback", () => {
       { provider: backupB.provider, id: backupB.id, apiKey: "fitti...key" },
     ]);
     input.prompt = "x".repeat(24_000);
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "fit" }], "stop"),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "fit" }], "stop")),
     );
 
     await run(input);
@@ -2525,14 +2144,10 @@ describe("Pi runtime ordered model fallback", () => {
         maxTokens: 512,
       },
     ]);
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "fits" }], "stop"),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "fits" }], "stop")),
     );
 
     await run(input);
@@ -2547,31 +2162,17 @@ describe("Pi runtime ordered model fallback", () => {
   it("runs a backup without reasoning with thinking off when the primary thinks", async () => {
     const reasoningPrimary = { ...primary, reasoning: true };
     const textOnlyBackup = { ...backupA, reasoning: false };
-    providerState.models.set(
-      `${primary.provider}/${primary.id}`,
-      reasoningPrimary,
-    );
-    providerState.models.set(
-      `${backupA.provider}/${backupA.id}`,
-      textOnlyBackup,
-    );
+    providerState.models.set(`${primary.provider}/${primary.id}`, reasoningPrimary);
+    providerState.models.set(`${backupA.provider}/${backupA.id}`, textOnlyBackup);
     const input = request([
       { provider: backupA.provider, id: backupA.id, apiKey: "text-only-key" },
     ]);
     input.model.reasoning = true;
     input.model.thinkingLevel = "high";
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "backup answer" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
     );
 
     await run(input);
@@ -2606,18 +2207,8 @@ describe("Pi runtime ordered model fallback", () => {
         (target: Model<"openai-completions">, context: Context) => {
           expect(countContextImages(context)).toBe(0);
           return target.provider === primary.provider
-            ? stream(
-                target,
-                message(target, [], "error", "429 rate_limit_error"),
-              )
-            : stream(
-                target,
-                message(
-                  target,
-                  [{ type: "text", text: "backup answer" }],
-                  "stop",
-                ),
-              );
+            ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+            : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
         },
       );
 
@@ -2629,19 +2220,14 @@ describe("Pi runtime ordered model fallback", () => {
         ),
       ).toEqual([
         primary.provider,
-        IMAGE_RETURNING_COMPUTER_TOOLS.has(toolName)
-          ? backupB.provider
-          : backupA.provider,
+        IMAGE_RETURNING_COMPUTER_TOOLS.has(toolName) ? backupB.provider : backupA.provider,
       ]);
     },
   );
 
   it("skips backups that cannot accept the current image input", async () => {
     const textOnlyBackup = { ...backupA, input: ["text"] as ["text"] };
-    providerState.models.set(
-      `${backupA.provider}/${backupA.id}`,
-      textOnlyBackup,
-    );
+    providerState.models.set(`${backupA.provider}/${backupA.id}`, textOnlyBackup);
     const input = request([
       { provider: backupA.provider, id: backupA.id, apiKey: "text-only-key" },
       {
@@ -2653,18 +2239,10 @@ describe("Pi runtime ordered model fallback", () => {
     input.currentTurnImages = [
       { name: "fixture.png", mimeType: "image/png", data: new Uint8Array([1]) },
     ];
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "image understood" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "image understood" }], "stop")),
     );
 
     await run(input);
@@ -2694,18 +2272,10 @@ describe("Pi runtime ordered model fallback", () => {
       { name: "first.png", mimeType: "image/png", data: new Uint8Array([1]) },
       { name: "second.png", mimeType: "image/png", data: new Uint8Array([2]) },
     ];
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "both images seen" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "both images seen" }], "stop")),
     );
 
     const events = await run(input);
@@ -2739,18 +2309,10 @@ describe("Pi runtime ordered model fallback", () => {
         readOnly: true,
       },
     ];
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "saw the screen" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "saw the screen" }], "stop")),
     );
 
     const events = await run(input);
@@ -2784,9 +2346,8 @@ describe("Pi runtime ordered model fallback", () => {
         readOnly: true,
       },
     ];
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(target, message(target, [], "error", "429 rate_limit_error")),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(target, message(target, [], "error", "429 rate_limit_error")),
     );
 
     await expect(run(input)).rejects.toThrow(/429 rate_limit_error/);
@@ -2794,12 +2355,7 @@ describe("Pi runtime ordered model fallback", () => {
       providerState.stream.mock.calls.map(
         ([target]) => (target as Model<"openai-completions">).provider,
       ),
-    ).toEqual([
-      primary.provider,
-      primary.provider,
-      primary.provider,
-      primary.provider,
-    ]);
+    ).toEqual([primary.provider, primary.provider, primary.provider, primary.provider]);
   });
 
   it("skips an OpenAI-compatible backup with acceptsImages false and uses one with true", async () => {
@@ -2837,26 +2393,16 @@ describe("Pi runtime ordered model fallback", () => {
         readOnly: true,
       },
     ];
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "compat saw it" }],
-                "stop",
-              ),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", "429 rate_limit_error"))
+        : stream(target, message(target, [{ type: "text", text: "compat saw it" }], "stop")),
     );
 
     const events = await run(input);
 
     expect(
-      providerState.stream.mock.calls.map(
-        ([target]) => target as Model<"openai-completions">,
-      ),
+      providerState.stream.mock.calls.map(([target]) => target as Model<"openai-completions">),
     ).toEqual([
       expect.objectContaining({ provider: primary.provider, id: primary.id }),
       expect.objectContaining({ provider: accepted.provider, id: accepted.id }),
@@ -2866,8 +2412,7 @@ describe("Pi runtime ordered model fallback", () => {
 
   it("does not persist or start a backup when cancellation wins during credential resolution", async () => {
     const input = request([{ provider: backupA.provider, id: backupA.id }]);
-    let releaseResolution:
-      ((model: AgentRunRequest["model"]) => void) | undefined;
+    let releaseResolution: ((model: AgentRunRequest["model"]) => void) | undefined;
     input.resolveFallbackModel = vi.fn(
       () =>
         new Promise<AgentRunRequest["model"]>((resolve) => {
@@ -2876,18 +2421,13 @@ describe("Pi runtime ordered model fallback", () => {
     );
     const onModelChange = vi.fn(async () => undefined);
     input.onModelChange = onModelChange;
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        stream(
-          target,
-          target.provider === primary.provider
-            ? message(target, [], "error", "429 rate_limit_error")
-            : message(
-                target,
-                [{ type: "text", text: "must not start" }],
-                "stop",
-              ),
-        ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      stream(
+        target,
+        target.provider === primary.provider
+          ? message(target, [], "error", "429 rate_limit_error")
+          : message(target, [{ type: "text", text: "must not start" }], "stop"),
+      ),
     );
     const controller = new AbortController();
     const runtime = new PiAgentRuntime();
@@ -2907,9 +2447,7 @@ describe("Pi runtime ordered model fallback", () => {
       }
     };
     const running = consume();
-    await vi.waitFor(() =>
-      expect(input.resolveFallbackModel).toHaveBeenCalledOnce(),
-    );
+    await vi.waitFor(() => expect(input.resolveFallbackModel).toHaveBeenCalledOnce());
     controller.abort();
     releaseResolution?.({
       provider: backupA.provider,
@@ -2932,29 +2470,18 @@ describe("Pi runtime ordered model fallback", () => {
       { provider: backupB.provider, id: backupB.id },
     ]);
     const resolveFallbackModel = vi.fn(async (provider: string, id: string) => {
-      if (provider === backupA.provider)
-        throw new Error("connected credential changed");
+      if (provider === backupA.provider) throw new Error("connected credential changed");
       return { provider, id, apiKey: "backup-only-key" };
     });
     input.resolveFallbackModel = resolveFallbackModel;
     const requestKeys: Array<string | undefined> = [];
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        _context: unknown,
-        options?: { apiKey?: string },
-      ) => {
+      (target: Model<"openai-completions">, _context: unknown, options?: { apiKey?: string }) => {
         if (target.provider === primary.provider) {
-          return stream(
-            target,
-            message(target, [], "error", "429 rate_limit_error"),
-          );
+          return stream(target, message(target, [], "error", "429 rate_limit_error"));
         }
         requestKeys.push(options?.apiKey);
-        return stream(
-          target,
-          message(target, [{ type: "text", text: "safe" }], "stop"),
-        );
+        return stream(target, message(target, [{ type: "text", text: "safe" }], "stop"));
       },
     );
 
@@ -2994,21 +2521,11 @@ describe("Pi runtime ordered model fallback", () => {
     input.resolveFallbackModel = resolveFallbackModel;
     const requestKeys: Array<string | undefined> = [];
     providerState.stream.mockImplementation(
-      (
-        target: Model<"openai-completions">,
-        _context: unknown,
-        options?: { apiKey?: string },
-      ) => {
+      (target: Model<"openai-completions">, _context: unknown, options?: { apiKey?: string }) => {
         requestKeys.push(options?.apiKey);
         return options?.apiKey === "fake-primary-key"
-          ? stream(
-              target,
-              message(target, [], "error", "429 usage limit reached"),
-            )
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "from work" }], "stop"),
-            );
+          ? stream(target, message(target, [], "error", "429 usage limit reached"))
+          : stream(target, message(target, [{ type: "text", text: "from work" }], "stop"));
       },
     );
 
@@ -3029,9 +2546,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
     '400 {"type":"error","error":{"type":"invalid_request_error","message":"Upstream request failed: [invalid_request_error] messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation."}}';
   const thinkingParts = (context: Context) =>
     context.messages.flatMap((entry) =>
-      entry.role === "assistant"
-        ? entry.content.filter((part) => part.type === "thinking")
-        : [],
+      entry.role === "assistant" ? entry.content.filter((part) => part.type === "thinking") : [],
     );
 
   it("retries once without earlier thinking blocks and keeps dropping them for the run", async () => {
@@ -3058,9 +2573,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
           ),
         ),
       )
-      .mockImplementationOnce(() =>
-        stream(primary, message(primary, [], "error", mismatch)),
-      )
+      .mockImplementationOnce(() => stream(primary, message(primary, [], "error", mismatch)))
       .mockImplementationOnce(() =>
         stream(
           primary,
@@ -3079,16 +2592,11 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
         ),
       )
       .mockImplementation(() =>
-        stream(
-          primary,
-          message(primary, [{ type: "text", text: "Done." }], "stop"),
-        ),
+        stream(primary, message(primary, [{ type: "text", text: "Done." }], "stop")),
       );
     const events = await run(request());
     expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
-    const contexts = providerState.stream.mock.calls.map(
-      ([, context]) => context as Context,
-    );
+    const contexts = providerState.stream.mock.calls.map(([, context]) => context as Context);
     expect(contexts).toHaveLength(4);
     expect(thinkingParts(contexts[1]!)).toHaveLength(1);
     expect(thinkingParts(contexts[2]!)).toEqual([]);
@@ -3096,49 +2604,18 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
     expect(
       contexts[2]!.messages.some(
         (entry) =>
-          entry.role === "assistant" &&
-          entry.content.some((part) => part.type === "toolCall"),
+          entry.role === "assistant" && entry.content.some((part) => part.type === "toolCall"),
       ),
     ).toBe(true);
     expect(providerState.delay).not.toHaveBeenCalled();
   });
 
   it("leaves thinking from before a backup switch out, and keeps the backup's own", async () => {
-    const input = request([
-      { provider: backupA.provider, id: backupA.id, apiKey: "backup-key" },
-    ]);
+    const input = request([{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }]);
     let backupCalls = 0;
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        if (target.provider === primary.provider) {
-          return providerState.stream.mock.calls.length === 1
-            ? stream(
-                target,
-                message(
-                  target,
-                  [
-                    {
-                      type: "thinking",
-                      thinking: "Primary plan.",
-                      thinkingSignature: "primary",
-                    },
-                    {
-                      type: "toolCall",
-                      id: "call-1",
-                      name: "write_effect",
-                      arguments: { value: "a" },
-                    },
-                  ],
-                  "toolUse",
-                ),
-              )
-            : stream(
-                target,
-                message(target, [], "error", "429 rate_limit_error"),
-              );
-        }
-        backupCalls += 1;
-        return backupCalls === 1
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider === primary.provider) {
+        return providerState.stream.mock.calls.length === 1
           ? stream(
               target,
               message(
@@ -3146,32 +2623,50 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
                 [
                   {
                     type: "thinking",
-                    thinking: "Backup plan.",
-                    thinkingSignature: "backup",
+                    thinking: "Primary plan.",
+                    thinkingSignature: "primary",
                   },
                   {
                     type: "toolCall",
-                    id: "call-2",
+                    id: "call-1",
                     name: "write_effect",
-                    arguments: { value: "b" },
+                    arguments: { value: "a" },
                   },
                 ],
                 "toolUse",
               ),
             )
-          : stream(
+          : stream(target, message(target, [], "error", "429 rate_limit_error"));
+      }
+      backupCalls += 1;
+      return backupCalls === 1
+        ? stream(
+            target,
+            message(
               target,
-              message(target, [{ type: "text", text: "Done." }], "stop"),
-            );
-      },
-    );
+              [
+                {
+                  type: "thinking",
+                  thinking: "Backup plan.",
+                  thinkingSignature: "backup",
+                },
+                {
+                  type: "toolCall",
+                  id: "call-2",
+                  name: "write_effect",
+                  arguments: { value: "b" },
+                },
+              ],
+              "toolUse",
+            ),
+          )
+        : stream(target, message(target, [{ type: "text", text: "Done." }], "stop"));
+    });
 
     const events = await run(input);
 
     expect(events.at(-1)).toEqual({ type: "done", text: "Done." });
-    const contexts = providerState.stream.mock.calls.map(
-      ([, context]) => context as Context,
-    );
+    const contexts = providerState.stream.mock.calls.map(([, context]) => context as Context);
     expect(contexts).toHaveLength(4);
     expect(thinkingParts(contexts[1]!)).toEqual([
       expect.objectContaining({ thinkingSignature: "primary" }),
@@ -3192,43 +2687,33 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
         maxTokens: 512,
       },
     ]);
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        if (target.provider !== primary.provider)
-          return stream(
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider !== primary.provider)
+        return stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop"));
+      return providerState.stream.mock.calls.length === 1
+        ? stream(
             target,
-            message(target, [{ type: "text", text: "backup answer" }], "stop"),
-          );
-        return providerState.stream.mock.calls.length === 1
-          ? stream(
+            message(
               target,
-              message(
-                target,
-                [
-                  { type: "thinking", thinking, thinkingSignature: "primary" },
-                  {
-                    type: "toolCall",
-                    id: "call-1",
-                    name: "write_effect",
-                    arguments: { value: "a" },
-                  },
-                ],
-                "toolUse",
-              ),
-            )
-          : stream(
-              target,
-              message(target, [], "error", "429 rate_limit_error"),
-            );
-      },
-    );
+              [
+                { type: "thinking", thinking, thinkingSignature: "primary" },
+                {
+                  type: "toolCall",
+                  id: "call-1",
+                  name: "write_effect",
+                  arguments: { value: "a" },
+                },
+              ],
+              "toolUse",
+            ),
+          )
+        : stream(target, message(target, [], "error", "429 rate_limit_error"));
+    });
 
     const events = await run(input);
 
     expect(events.at(-1)).toEqual({ type: "done", text: "backup answer" });
-    const contexts = providerState.stream.mock.calls.map(
-      ([, context]) => context as Context,
-    );
+    const contexts = providerState.stream.mock.calls.map(([, context]) => context as Context);
     expect(
       providerState.stream.mock.calls.map(
         ([target]) => (target as Model<"openai-completions">).provider,
@@ -3241,9 +2726,7 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
     providerState.stream.mockImplementation(() =>
       stream(primary, message(primary, [], "error", mismatch)),
     );
-    await expect(run(request())).rejects.toThrow(
-      "bound to a different conversation",
-    );
+    await expect(run(request())).rejects.toThrow("bound to a different conversation");
     expect(providerState.stream).toHaveBeenCalledTimes(2);
   });
 
@@ -3276,20 +2759,11 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
           ),
         ),
       )
-      .mockImplementationOnce(() =>
-        stream(primary, message(primary, [], "error", mismatch)),
-      )
+      .mockImplementationOnce(() => stream(primary, message(primary, [], "error", mismatch)))
       .mockImplementation((target: Model<"openai-completions">) =>
         target.provider === primary.provider
           ? stream(target, message(target, [], "error", "429 rate_limit_error"))
-          : stream(
-              target,
-              message(
-                target,
-                [{ type: "text", text: "backup answer" }],
-                "stop",
-              ),
-            ),
+          : stream(target, message(target, [{ type: "text", text: "backup answer" }], "stop")),
       );
 
     const events = await run(input);
@@ -3299,15 +2773,8 @@ describe("Pi runtime thinking blocks bound to a different conversation", () => {
       providerState.stream.mock.calls.map(
         ([target]) => (target as Model<"openai-completions">).provider,
       ),
-    ).toEqual([
-      primary.provider,
-      primary.provider,
-      primary.provider,
-      backupA.provider,
-    ]);
-    const contexts = providerState.stream.mock.calls.map(
-      ([, context]) => context as Context,
-    );
+    ).toEqual([primary.provider, primary.provider, primary.provider, backupA.provider]);
+    const contexts = providerState.stream.mock.calls.map(([, context]) => context as Context);
     expect(thinkingParts(contexts[1]!)).toHaveLength(1);
     expect(thinkingParts(contexts[2]!)).toEqual([]);
     expect(thinkingParts(contexts[3]!)).toEqual([]);
@@ -3340,8 +2807,7 @@ describe("Pi runtime output reservation recovery", () => {
     const caps: number[] = [];
     providerState.stream.mockImplementation((target, _context, options) => {
       caps.push(options.maxTokens);
-      if (caps.length === 1)
-        return stream(target, message(target, [], "error", budgetError));
+      if (caps.length === 1) return stream(target, message(target, [], "error", budgetError));
       if (caps.length === 2)
         return stream(
           target,
@@ -3358,17 +2824,12 @@ describe("Pi runtime output reservation recovery", () => {
             "toolUse",
           ),
         );
-      return stream(
-        target,
-        message(target, [{ type: "text", text: "Ready" }], "stop"),
-      );
+      return stream(target, message(target, [{ type: "text", text: "Ready" }], "stop"));
     });
     const events = await run(input);
     expect(caps).toEqual([4096, 1024, 1024]);
     expect(input.executeTool).toHaveBeenCalledOnce();
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: "done", text: "Ready" }),
-    );
+    expect(events).toContainEqual(expect.objectContaining({ type: "done", text: "Ready" }));
   });
 
   it("never loops when the reduced request is rejected too", async () => {
@@ -3376,9 +2837,7 @@ describe("Pi runtime output reservation recovery", () => {
     providerState.stream.mockImplementation((target) =>
       stream(target, message(target, [], "error", budgetError)),
     );
-    await expect(run(input)).rejects.toThrow(
-      "This request requires more credits",
-    );
+    await expect(run(input)).rejects.toThrow("This request requires more credits");
     expect(providerState.stream).toHaveBeenCalledTimes(2);
     expect(input.executeTool).not.toHaveBeenCalled();
   });
@@ -3407,9 +2866,7 @@ describe("Pi runtime output reservation recovery", () => {
           ),
         ),
       );
-      await expect(run(input)).rejects.toThrow(
-        "This request requires more credits",
-      );
+      await expect(run(input)).rejects.toThrow("This request requires more credits");
       expect(providerState.stream).toHaveBeenCalledOnce();
       expect(input.executeTool).not.toHaveBeenCalled();
     },
@@ -3440,9 +2897,7 @@ describe("Pi runtime output reservation recovery", () => {
       vi.setSystemTime(Date.now() + MODEL_STREAM_TIMEOUT_MS + 1);
       return stream(target, message(target, [], "error", budgetError));
     });
-    await expect(run(input)).rejects.toThrow(
-      "This request requires more credits",
-    );
+    await expect(run(input)).rejects.toThrow("This request requires more credits");
     expect(providerState.stream).toHaveBeenCalledOnce();
   });
 });
@@ -3492,9 +2947,10 @@ describe("Pi runtime account request ceilings", () => {
         await expect(run(input)).resolves.toContainEqual(
           expect.objectContaining({ type: "done", text: "Ready" }),
         );
-        expect(
-          providerState.stream.mock.calls.map(([target]) => target.provider),
-        ).toEqual(["groq", backupA.provider]);
+        expect(providerState.stream.mock.calls.map(([target]) => target.provider)).toEqual([
+          "groq",
+          backupA.provider,
+        ]);
       } else {
         await expect(run(input)).rejects.toMatchObject({
           name: "ModelAccountError",
@@ -3555,9 +3011,7 @@ describe("Pi runtime account request ceilings", () => {
     expect(caps).toEqual([4096, 1275]);
     expect(input.model).not.toHaveProperty("contextWindow");
     expect(input.executeTool).not.toHaveBeenCalled();
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: "done", text: "Ready" }),
-    );
+    expect(events).toContainEqual(expect.objectContaining({ type: "done", text: "Ready" }));
   });
 
   const llamaCppOverflow = (contextSize: number) =>
@@ -3605,9 +3059,7 @@ describe("Pi runtime account request ceilings", () => {
     const events = await run(input);
     expect(windows).toEqual([262_144, 5100]);
     expect(input.model).not.toHaveProperty("contextWindow");
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: "done", text: "Ready" }),
-    );
+    expect(events).toContainEqual(expect.objectContaining({ type: "done", text: "Ready" }));
   });
 
   it("rebuilds only once and reports a context failure when the server rejects the rebuild", async () => {
@@ -3666,9 +3118,10 @@ describe("Pi runtime account request ceilings", () => {
         await expect(run(input)).resolves.toContainEqual(
           expect.objectContaining({ type: "done", text: "Ready" }),
         );
-        expect(
-          providerState.stream.mock.calls.map(([target]) => target.provider),
-        ).toEqual(["openai-compatible", backupA.provider]);
+        expect(providerState.stream.mock.calls.map(([target]) => target.provider)).toEqual([
+          "openai-compatible",
+          backupA.provider,
+        ]);
       } else {
         await expect(run(input)).rejects.toMatchObject({
           name: "ModelAccountError",
@@ -3688,58 +3141,41 @@ describe("Pi runtime fallback error classes and mid-run switches", () => {
     providerState.stream.mock.calls.map(
       ([target]) => (target as Model<"openai-completions">).provider,
     );
-  const backups = () => [
-    { provider: backupA.provider, id: backupA.id, apiKey: "fake-backup-a" },
-  ];
+  const backups = () => [{ provider: backupA.provider, id: backupA.id, apiKey: "fake-backup-a" }];
 
   it.each([
-    [
-      "429 rate limit",
-      "429 rate_limit_error: Number of request tokens has exceeded your limit",
-    ],
+    ["429 rate limit", "429 rate_limit_error: Number of request tokens has exceeded your limit"],
     ["500 server error", "500 Internal server error"],
     ["503 unavailable", "503 service unavailable"],
     ["529 overloaded", "529 overloaded_error: Overloaded"],
     ["timeout", "Request timed out."],
   ])("switches to the backup on %s", async (_name, error) => {
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) =>
-        target.provider === primary.provider
-          ? stream(target, message(target, [], "error", error))
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "from backup" }], "stop"),
-            ),
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? stream(target, message(target, [], "error", error))
+        : stream(target, message(target, [{ type: "text", text: "from backup" }], "stop")),
     );
 
     const events = await run(request(backups()));
 
     expect(providers()).toEqual([primary.provider, backupA.provider]);
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: "text", text: "from backup" }),
-    );
+    expect(events).toContainEqual(expect.objectContaining({ type: "text", text: "from backup" }));
   });
 
   it("leaves retries to the backup instead of the provider SDK", async () => {
     vi.stubEnv("MODEL_STREAM_MAX_RETRIES", "1");
     try {
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          stream(
-            target,
-            message(target, [{ type: "text", text: "Ready" }], "stop"),
-          ),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        stream(target, message(target, [{ type: "text", text: "Ready" }], "stop")),
       );
 
       await run(request(backups()));
       await run(request());
 
       // A hung primary would otherwise wait out its timeout twice before the switch.
-      expect(
-        providerState.stream.mock.calls.map(
-          ([, , options]) => options.maxRetries,
-        ),
-      ).toEqual([0, 1]);
+      expect(providerState.stream.mock.calls.map(([, , options]) => options.maxRetries)).toEqual([
+        0, 1,
+      ]);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -3748,9 +3184,8 @@ describe("Pi runtime fallback error classes and mid-run switches", () => {
   it.each([["403 forbidden", "403 Forbidden"]])(
     "does not switch to the backup on %s",
     async (_name, error) => {
-      providerState.stream.mockImplementation(
-        (target: Model<"openai-completions">) =>
-          stream(target, message(target, [], "error", error)),
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        stream(target, message(target, [], "error", error)),
       );
 
       await expect(run(request(backups()))).rejects.toThrow();
@@ -3770,26 +3205,18 @@ describe("Pi runtime fallback error classes and mid-run switches", () => {
     });
     let primaryCalls = 0;
     let backupCalls = 0;
-    providerState.stream.mockImplementation(
-      (target: Model<"openai-completions">) => {
-        if (target.provider === primary.provider) {
-          primaryCalls += 1;
-          return primaryCalls === 1
-            ? stream(target, message(target, [call("first", "one")], "toolUse"))
-            : stream(
-                target,
-                message(target, [], "error", "529 overloaded_error"),
-              );
-        }
-        backupCalls += 1;
-        return backupCalls === 1
-          ? stream(target, message(target, [call("second", "two")], "toolUse"))
-          : stream(
-              target,
-              message(target, [{ type: "text", text: "done" }], "stop"),
-            );
-      },
-    );
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider === primary.provider) {
+        primaryCalls += 1;
+        return primaryCalls === 1
+          ? stream(target, message(target, [call("first", "one")], "toolUse"))
+          : stream(target, message(target, [], "error", "529 overloaded_error"));
+      }
+      backupCalls += 1;
+      return backupCalls === 1
+        ? stream(target, message(target, [call("second", "two")], "toolUse"))
+        : stream(target, message(target, [{ type: "text", text: "done" }], "stop"));
+    });
 
     await run(input);
 
@@ -3845,10 +3272,7 @@ describe("Pi runtime reasoning efforts an endpoint refuses", () => {
           ),
         )
         .mockImplementation((target: Model<"openai-completions">) =>
-          stream(
-            target,
-            message(target, [{ type: "text", text: "Done." }], "stop"),
-          ),
+          stream(target, message(target, [{ type: "text", text: "Done." }], "stop")),
         );
 
       const events = await run(input);
@@ -3860,13 +3284,12 @@ describe("Pi runtime reasoning efforts an endpoint refuses", () => {
         { reasoning?: ModelThinkingLevel } | undefined,
       ][];
       expect(
-        calls.map(([target, , options]) =>
-          clampThinkingLevel(target, options?.reasoning ?? "off"),
-        ),
+        calls.map(([target, , options]) => clampThinkingLevel(target, options?.reasoning ?? "off")),
       ).toEqual(sentLevels);
-      expect(
-        calls.slice(1).map(([target]) => target.thinkingLevelMap?.off),
-      ).toEqual([undefined, undefined]);
+      expect(calls.slice(1).map(([target]) => target.thinkingLevelMap?.off)).toEqual([
+        undefined,
+        undefined,
+      ]);
     },
   );
 });

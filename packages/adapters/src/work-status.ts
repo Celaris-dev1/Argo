@@ -24,9 +24,7 @@ function stateFor(ctx: RunContext): StatusState {
 function showsWorkStatus(ctx: RunContext): boolean {
   const trigger = ctx.run?.trigger;
   if (!trigger) return false;
-  return (
-    !ctx.scripted && !isBackgroundRunTrigger(trigger) && trigger !== "reaction"
-  );
+  return !ctx.scripted && !isBackgroundRunTrigger(trigger) && trigger !== "reaction";
 }
 
 /** A chat message that stays, unlike the live activity line which the next token replaces. */
@@ -36,10 +34,7 @@ export async function postWorkStatus(
   options?: { keepActivity?: boolean },
 ): Promise<void> {
   if (!showsWorkStatus(ctx)) return;
-  const line = clampUserProgressMessage(
-    redactSecrets(text, ctx.secrets),
-    STATUS_MAX_LENGTH,
-  );
+  const line = clampUserProgressMessage(redactSecrets(text, ctx.secrets), STATUS_MAX_LENGTH);
   if (!line) return;
   const state = stateFor(ctx);
   state.at = Date.now();
@@ -65,9 +60,7 @@ export function startWorkStatusPulse(ctx: RunContext): () => void {
   const timer = setInterval(() => {
     const state = stateFor(ctx);
     if (Date.now() - state.at < WORK_STATUS_INTERVAL_MS) return;
-    const line = state.text
-      ? `Still working — ${state.text}`
-      : "Still working.";
+    const line = state.text ? `Still working — ${state.text}` : "Still working.";
     // The same line again adds nothing: a stack of identical bubbles reads as a stuck bot.
     if (line === state.pulsed) {
       state.at = Date.now();
