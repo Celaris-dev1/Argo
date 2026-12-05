@@ -1,3 +1,4 @@
+import { routineSpreadMs } from "@argo/adapter-kit";
 import { ONCE_ROUTINE_CRON } from "@argo/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1089,7 +1090,11 @@ describe("updateScheduleFromTool", () => {
         data: expect.objectContaining({ crons: ["0 10 * * 1"], nextRunAt: first }),
       }),
     );
-    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ availableAt: first }));
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        availableAt: new Date(first.getTime() + routineSpreadMs("routine-1")),
+      }),
+    );
   });
 
   it.each([

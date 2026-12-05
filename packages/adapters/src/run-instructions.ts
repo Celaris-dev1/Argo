@@ -136,6 +136,9 @@ export function dockerComputerToolInstruction(
   ];
   if (builtinOffered(disabled, "shell")) {
     parts.push(
+      "If a command is refused because this computer's storage is full, free space first: `du -sh ~/* ~/.[!.]* | sort -h` finds what is large; remove caches, downloads, temporary files and build output you can recreate (~/.cache, ~/tmp, node_modules, virtualenvs, browser copies you downloaded); ask the person before deleting their own files.",
+    );
+    parts.push(
       "Python 3 is installed as `python3`. For ordinary file processing, use `python3 -c` with a quoted script; interpreter heredocs are blocked by the desktop guard. If `python` is not found, retry with `python3`. A command-syntax refusal is not a filesystem permission error; continue ordinary file work with supported tools.",
     );
     parts.push(

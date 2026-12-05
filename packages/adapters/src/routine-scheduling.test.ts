@@ -1,4 +1,5 @@
 import type { BackgroundJob, JobPublisher } from "@argo/adapter-kit";
+import { routineSpreadMs } from "@argo/adapter-kit";
 import { describe, expect, it, vi } from "vitest";
 import { createRunExecutor } from "./executor.js";
 import { deferFutureRoutine } from "./run-routines.js";
@@ -18,7 +19,7 @@ describe("routine scheduling", () => {
     expect(enqueue).toHaveBeenCalledWith({
       name: "routine.wakeup",
       payload: { routineId: "routine-1", scheduledFor: scheduledAt.toISOString() },
-      availableAt: scheduledAt,
+      availableAt: new Date(scheduledAt.getTime() + routineSpreadMs("routine-1")),
       replaceKey: "routine:routine-1",
     });
   });

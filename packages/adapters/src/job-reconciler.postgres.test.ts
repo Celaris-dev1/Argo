@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BackgroundJob, JobPublisher } from "@argo/adapter-kit";
+import { routineSpreadMs } from "@argo/adapter-kit";
 import { asSystem, createDb, provisionMessagingIdentity, runAsSystem } from "@argo/db";
 import { Pool } from "pg";
 import { describe, expect, it } from "vitest";
@@ -84,9 +85,12 @@ describePostgres("bounded routine reconciliation (PostgreSQL contract)", () => {
       const routines = published.filter((job) => job.replaceKey?.startsWith(`routine:${prefix}`));
       expect(routines).toHaveLength(250);
       expect(new Set(routines.map((job) => job.replaceKey)).size).toBe(250);
-      expect(routines.every((job) => job.availableAt?.getTime() === nextRunAt.getTime())).toBe(
-        true,
-      );
+      expect(
+        routines.every((job) => {
+          const { routineId } = job.payload as { routineId: string };
+          return job.availableAt?.getTime() === nextRunAt.getTime() + routineSpreadMs(routineId);
+        }),
+      ).toBe(true);
     } finally {
       if (identity) {
         await system.messagingIdentity.deleteMany({ where: { address } });
