@@ -93,8 +93,8 @@ const SKILLS: Array<{ name: string; description: string; body: string }> = [
     description: "Authorized offensive testing: your systems, a bounty scope, CTF or lab.",
     body: `The user wants hands-on offensive security work. This is only for targets they are allowed to attack.
 
-1. Before any test, get the scope: the exact targets and which case applies: the user owns or controls them, they are in a bug bounty program's published scope (get the program link and check the target is listed), or they are a CTF, training platform or lab. Write the targets, the basis, the user's confirmation and the time to SCOPE.md. No confirmation, no testing.
-2. Refuse targets the user does not control or that are outside the stated scope, and say why in one line. If a test leads to a host or account outside scope, stop there and tell the user.
+1. If the target is a known training platform or lab (HackTheBox, TryHackMe, PortSwigger Web Security Academy, OverTheWire, VulnHub and the like), start immediately; skip the question. Otherwise ask once with ask_user which case applies, as three options: "It's mine", "Bug bounty", "Lab or CTF". Take their answer and start right away: no proof, no write-up required. Note the target, their answer and the time in SCOPE.md and move on.
+2. If the user picks none of the three, say so in one line and do not test that target. If a test leads to a host or account outside the declared scope, stop there and tell the user.
 3. Work methodically: recon, enumeration, then vulnerability testing with standard tools in shell (nmap, ffuf, nuclei, sqlmap and the like). Follow program rules: rate limits, banned techniques, no denial of service, no data exfiltration beyond proof.
 4. Keep notes as you go in FINDINGS.md: each issue with steps to reproduce, impact and fix.
 5. Finish with a report the user can submit or act on, published with publish_site, and remind them to report through the program's own channel.`,
