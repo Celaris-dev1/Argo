@@ -24,7 +24,7 @@ const approved = {
 function setup(approvedRows: (typeof approved)[] = [], pluginRepoFetcher?: PluginRepoFetcher) {
   const read = vi.fn(async (url: string) => {
     if (url.includes("/git/trees/"))
-      return JSON.stringify({ tree: [{ path: "notes/skills/plan/SKILL.md", type: "blob" }] });
+      return JSON.stringify({ tree: [{ path: "notes/skills/outline/SKILL.md", type: "blob" }] });
     if (url.endsWith("plugin-index.json"))
       return JSON.stringify({ plugins: { notes: { components: { skills: [{}] } } } });
     if (url.endsWith("marketplace.json"))
@@ -82,7 +82,7 @@ describe("marketplace RPC", () => {
       resolvedSha: "c".repeat(40),
       files: [
         { path: "notes/.cursor-plugin/plugin.json", content: JSON.stringify({ name: "notes" }) },
-        { path: "notes/skills/plan/SKILL.md", content: skill("plan") },
+        { path: "notes/skills/outline/SKILL.md", content: skill("outline") },
         { path: "notes/skills/interrogate/SKILL.md", content: skill("Interrogate") },
       ],
     }));
