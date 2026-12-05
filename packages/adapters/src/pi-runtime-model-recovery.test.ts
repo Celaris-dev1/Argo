@@ -34,7 +34,11 @@ vi.mock("./pi-openai-compatible-provider.js", () => ({
 }));
 
 import { PiAgentRuntime } from "./pi-runtime.js";
-import { continuationOverlap, continuationRepeat } from "./pi-runtime-fallback.js";
+import {
+  continuationOverlap,
+  continuationRepeat,
+  MAX_CONNECTION_RECOVERIES_PER_RUN,
+} from "./pi-runtime-fallback.js";
 
 // A plain model with a card ceiling above the 4k completion default, and a reasoning model
 // already at its 32k default with the input reserve as the limit.
@@ -466,7 +470,7 @@ describe("a reply cut off by a dropped connection", () => {
     expect(input.executeTool).not.toHaveBeenCalled();
   });
 
-  it("does not continue a second time when the continuation is cut too", async () => {
+  it("continues again when the continuation is cut too, and never fails the run", async () => {
     providerState.stream
       .mockImplementationOnce(() => cutReply(plain, "Part one. "))
       .mockImplementation(() => cutReply(plain, "Part two, and"));
@@ -478,10 +482,11 @@ describe("a reply cut off by a dropped connection", () => {
         events.push(event);
       }
     };
-    await expect(consume()).rejects.toThrow("terminated");
-    expect(providerState.stream).toHaveBeenCalledTimes(2);
-    // Everything written reaches the executor, which keeps it as one message.
-    expect(texts(events).join("")).toBe("Part one. Part two, and");
+    await consume();
+    // Every cut is continued until the run's budget is spent; the last cut keeps what was written.
+    expect(providerState.stream).toHaveBeenCalledTimes(MAX_CONNECTION_RECOVERIES_PER_RUN + 1);
+    expect(texts(events).join("")).toMatch(/^Part one\. Part two, and/);
+    expect(events.at(-1)?.type).toBe("done");
   });
 
   it("does not continue after an error that is not a dropped connection", async () => {
@@ -519,8 +524,8 @@ describe("a reply cut off by a dropped connection", () => {
   });
 
   it("has its own budget, apart from output-limit recoveries", async () => {
-    // Three thinking-only run-outs use the output-limit recoveries; the dropped connection
-    // still recovers once, and only its continuation, cut again, fails.
+    // Three thinking-only run-outs use the output-limit recoveries; dropped connections keep
+    // their own budget, and the last cut keeps what was written instead of failing.
     let call = 0;
     providerState.stream.mockImplementation(() => {
       call += 1;
@@ -529,8 +534,9 @@ describe("a reply cut off by a dropped connection", () => {
       }
       return cutReply(plain, "Almost th");
     });
-    await expect(run(request(plain))).rejects.toThrow("terminated");
-    expect(providerState.stream).toHaveBeenCalledTimes(8);
+    const events = await run(request(plain));
+    expect(providerState.stream).toHaveBeenCalledTimes(6 + MAX_CONNECTION_RECOVERIES_PER_RUN + 1);
+    expect(events.at(-1)?.type).toBe("done");
   });
 });
 

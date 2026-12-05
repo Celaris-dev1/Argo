@@ -80,8 +80,6 @@ export interface FallbackStreamState {
    * to continue them. Absent where nothing asks (subagents), so a cut there is not continued.
    */
   cutReplies?: WeakMap<AssistantMessage["content"], CutReplyReason>;
-  /** The next call continues a cut reply, so a dropped connection there is not continued again. */
-  continuingCutReply?: boolean;
   onSwitch(target: RuntimeModelTarget): Promise<void>;
   onContextLimit(contextWindow: number): void;
   isProviderFailure(message: AssistantMessage): boolean;
@@ -141,7 +139,7 @@ function eventHasVisibleOutput(event: AssistantMessageEvent): boolean {
 
 export const MAX_SELF_RECOVERIES_PER_RUN = 3;
 // A dropped connection is the provider's fault, not the reply's, so long runs get more of these.
-export const MAX_CONNECTION_RECOVERIES_PER_RUN = 8;
+export const MAX_CONNECTION_RECOVERIES_PER_RUN = 20;
 const MIN_CONTINUATION_OVERLAP = 4;
 export const MAX_CONTINUATION_OVERLAP = 240;
 
@@ -445,8 +443,6 @@ export function fallbackAwareModelStream(
     let outputBudget = state.nextCallRecovery?.maxTokens;
     let thinkingOverride = state.nextCallRecovery?.thinkingLevel;
     state.nextCallRecovery = undefined;
-    const continuingCutReply = Boolean(state.continuingCutReply);
-    state.continuingCutReply = false;
     while (!signalAborted()) {
       const remainingMs = timeoutMs - (Date.now() - startedAt);
       const failure = firstRetryableError ?? sizingFailure;
@@ -690,7 +686,6 @@ export function fallbackAwareModelStream(
               sawVisibleOutput &&
               lastPartial &&
               cutText &&
-              !continuingCutReply &&
               event.reason === "error" &&
               !signalAborted() &&
               (state.connectionRecoveries ?? 0) < MAX_CONNECTION_RECOVERIES_PER_RUN &&
@@ -708,7 +703,6 @@ export function fallbackAwareModelStream(
               };
               state.connectionRecoveries = (state.connectionRecoveries ?? 0) + 1;
               state.cutReplies.set(cut.content, "connection");
-              state.continuingCutReply = true;
               for (const pending of buffered) output.push(pending);
               buffered = [];
               output.push({ type: "done", reason: "stop", message: cut });
@@ -742,6 +736,28 @@ export function fallbackAwareModelStream(
               buffered = [];
               output.push({ type: "done", reason: "toolUse", message: cut });
               output.end(cut);
+              return;
+            }
+            if (
+              sawVisibleOutput &&
+              lastPartial &&
+              cutText &&
+              event.reason === "error" &&
+              !signalAborted() &&
+              isTransientModelError(event.error)
+            ) {
+              // Out of recoveries: keep what the person already sees as the reply rather than
+              // turning a dropped connection into a failed run.
+              const { errorMessage: _dropped, ...ended } = event.error;
+              const kept: AssistantMessage = {
+                ...ended,
+                content: lastPartial.content.filter((part) => part.type === "text"),
+                stopReason: "stop",
+              };
+              for (const pending of buffered) output.push(pending);
+              buffered = [];
+              output.push({ type: "done", reason: "stop", message: kept });
+              output.end(kept);
               return;
             }
             for (const pending of buffered) output.push(pending);
@@ -817,7 +833,6 @@ export function fallbackAwareModelStream(
               if (message.stopReason === "stop") {
                 state.selfRecoveries += 1;
                 state.cutReplies.set(message.content, "limit");
-                state.continuingCutReply = true;
                 state.nextCallRecovery = lengthRecovery(
                   target,
                   sentMaxTokens,
