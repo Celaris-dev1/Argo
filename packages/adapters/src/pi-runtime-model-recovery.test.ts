@@ -518,8 +518,9 @@ describe("a reply cut off by a dropped connection", () => {
     });
   });
 
-  it("counts toward the three recoveries a run may make", async () => {
-    // Three thinking-only run-outs use the run's recoveries; the next cut then fails.
+  it("has its own budget, apart from output-limit recoveries", async () => {
+    // Three thinking-only run-outs use the output-limit recoveries; the dropped connection
+    // still recovers once, and only its continuation, cut again, fails.
     let call = 0;
     providerState.stream.mockImplementation(() => {
       call += 1;
@@ -529,7 +530,7 @@ describe("a reply cut off by a dropped connection", () => {
       return cutReply(plain, "Almost th");
     });
     await expect(run(request(plain))).rejects.toThrow("terminated");
-    expect(providerState.stream).toHaveBeenCalledTimes(7);
+    expect(providerState.stream).toHaveBeenCalledTimes(8);
   });
 });
 

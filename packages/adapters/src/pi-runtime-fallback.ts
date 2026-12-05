@@ -71,6 +71,8 @@ export interface FallbackStreamState {
   backupOutcomes: Map<string, ModelBackupOutcome>;
   /** Calls repeated, given more room or continued after a cut; bounded per run. */
   selfRecoveries: number;
+  /** Recoveries from dropped connections, counted apart from output-limit ones. */
+  connectionRecoveries?: number;
   /** More room for the next call, after a call ran out of it inside a tool call. */
   nextCallRecovery?: { maxTokens?: number; thinkingLevel?: ModelThinkingLevel };
   /**
@@ -137,7 +139,9 @@ function eventHasVisibleOutput(event: AssistantMessageEvent): boolean {
   return hasVisibleText(event.partial);
 }
 
-export const MAX_SELF_RECOVERIES_PER_RUN = 8;
+export const MAX_SELF_RECOVERIES_PER_RUN = 3;
+// A dropped connection is the provider's fault, not the reply's, so long runs get more of these.
+export const MAX_CONNECTION_RECOVERIES_PER_RUN = 8;
 const MIN_CONTINUATION_OVERLAP = 4;
 export const MAX_CONTINUATION_OVERLAP = 240;
 
@@ -689,7 +693,7 @@ export function fallbackAwareModelStream(
               !continuingCutReply &&
               event.reason === "error" &&
               !signalAborted() &&
-              state.selfRecoveries < MAX_SELF_RECOVERIES_PER_RUN &&
+              (state.connectionRecoveries ?? 0) < MAX_CONNECTION_RECOVERIES_PER_RUN &&
               isTransientModelError(event.error)
             ) {
               // End the call with the text the user already sees; the runtime asks for the rest.
@@ -702,7 +706,7 @@ export function fallbackAwareModelStream(
                 ),
                 stopReason: "stop",
               };
-              state.selfRecoveries += 1;
+              state.connectionRecoveries = (state.connectionRecoveries ?? 0) + 1;
               state.cutReplies.set(cut.content, "connection");
               state.continuingCutReply = true;
               for (const pending of buffered) output.push(pending);
@@ -722,7 +726,7 @@ export function fallbackAwareModelStream(
               finished.some((part) => part.type === "toolCall") &&
               event.reason === "error" &&
               !signalAborted() &&
-              state.selfRecoveries < MAX_SELF_RECOVERIES_PER_RUN &&
+              (state.connectionRecoveries ?? 0) < MAX_CONNECTION_RECOVERIES_PER_RUN &&
               isTransientModelError(event.error)
             ) {
               // Cut after whole commands arrived: run them and let the next call carry on,
@@ -733,7 +737,7 @@ export function fallbackAwareModelStream(
                 content: finished,
                 stopReason: "toolUse",
               };
-              state.selfRecoveries += 1;
+              state.connectionRecoveries = (state.connectionRecoveries ?? 0) + 1;
               for (const pending of buffered) output.push(pending);
               buffered = [];
               output.push({ type: "done", reason: "toolUse", message: cut });
