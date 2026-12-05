@@ -553,21 +553,19 @@ describe("real Pi against an offline model HTTP endpoint", () => {
     expect(events.some((event) => event.type === "done")).toBe(false);
   });
 
-  it("rejects an interrupted SSE response without emitting successful completion", async () => {
+  it("continues an interrupted SSE response, even when the continuation is cut too", async () => {
     const server = await startModelEmulator({
-      // The cut reply is continued once; a continuation that is cut too fails the run.
       steps: [
         { expect() {}, response: { type: "disconnect", text: "Working" } },
         { expect() {}, response: { type: "disconnect", text: " on it" } },
+        { expect() {}, response: { type: "text", text: " now." } },
       ],
     });
     cleanups.push(() => server.close());
     const events: AgentRuntimeEvent[] = [];
-    await expect(
-      collect(new PiAgentRuntime().run(runRequest(server.model)), events),
-    ).rejects.toThrow();
+    await collect(new PiAgentRuntime().run(runRequest(server.model)), events);
     server.assertComplete();
-    expect(events.some((event) => event.type === "done")).toBe(false);
+    expect(events.at(-1)?.type).toBe("done");
   });
 
   it("cancels a quiet HTTP stream and closes the provider connection", async () => {
