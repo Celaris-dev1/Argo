@@ -16,6 +16,7 @@ import {
   Gauge,
   Link2,
   LogOut,
+  MessagesSquare,
   Plug,
   ScrollText,
   Settings,
@@ -238,6 +239,15 @@ export function SidebarFooter({
             >
               <BookOpen className="text-muted-foreground" strokeWidth={1.75} />
               <Trans>Docs</Trans>
+            </a>
+            <a
+              className={`${buttonVariants({ variant: "ghost" })} h-9 w-full justify-start gap-2.5 font-normal`}
+              href="https://discord.gg/m9uP9SVwD7"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <MessagesSquare className="text-muted-foreground" strokeWidth={1.75} />
+              <Trans>Discord</Trans>
             </a>
             <div className="my-1 border-t border-border" />
             <Button
