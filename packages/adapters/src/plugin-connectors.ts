@@ -40,7 +40,7 @@ export type PluginSkippedEntry = {
   reason: string;
 };
 export type ParsedPlugin = {
-  format: "agent-plugins" | "cursor" | "grok";
+  format: "agent-plugins" | "cursor" | "grok" | "claude";
   name: string;
   version: string | null;
   description: string;
@@ -69,14 +69,21 @@ const SCHEMAS = new Set([
   "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
 ]);
-const MANIFESTS = ["plugin.json", ".cursor-plugin/plugin.json", ".grok-plugin/plugin.json"];
+const MANIFESTS = [
+  "plugin.json",
+  ".cursor-plugin/plugin.json",
+  ".grok-plugin/plugin.json",
+  ".claude-plugin/plugin.json",
+];
 /** Parts that only run inside an editor or execute the plugin's own code on the host. */
 const UNSUPPORTED_DIRS = new Set(["rules", "hooks", "automations"]);
 const UNSUPPORTED_FILES = new Set([".lsp.json"]);
 const AGENT_FILE = /^agents\/([^/]+)\.md$/;
 const SKILL_COMPANION = /^skills\/[^/]+\/(?!SKILL\.md$).+/;
 /** Reference docs a skill points to; scripts and binaries are not installed. */
-const SKILL_TEXT_FILE = /\.(md|mdx|txt|json|ya?ml|csv)$/i;
+// Scripts are text too: the bot reads them through the skill tool and runs them on its own computer.
+const SKILL_TEXT_FILE =
+  /\.(md|mdx|txt|json|ya?ml|csv|toml|ini|cfg|xml|html?|css|svg|sarif|sql|ql|qll|yar|j2|tmpl|sh|bash|zsh|ps1|py|js|mjs|cjs|ts|rb|go|rs|java|kt|c|h|cc|cpp|hpp|php|lua|pl|r)$/i;
 export const MAX_SKILL_FILES = 40;
 const OVERSIZED_FILE = "\u0000";
 /** A link or submodule is never followed; a skill that contains one does not install. */
@@ -126,6 +133,29 @@ function safePath(path: string): string {
     throw new Error("Plugin paths must stay inside the plugin directory");
   }
   return path;
+}
+
+/** A plugin name from a folder or repository name, for skill repos that ship no manifest. */
+export function pluginNameFrom(value: string): string {
+  const name = value
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "-")
+    .replace(/-{2,}|\.{2,}/g, "-")
+    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+    .slice(0, 64)
+    .replace(/[^a-z0-9]+$/, "");
+  return name || "skills";
+}
+
+/** A folder that is one skill (SKILL.md at its top, no manifest) is laid out as skills/<name>/. */
+function isSingleSkill(paths: Iterable<string>): boolean {
+  const set = new Set(paths);
+  return set.has("SKILL.md") && !MANIFESTS.some((path) => set.has(path));
+}
+
+function sourceName(ref: PluginSourceRef): string {
+  const last = (ref.subdir ?? new URL(ref.gitUrl).pathname).split("/").filter(Boolean).pop();
+  return pluginNameFrom(last ?? "");
 }
 
 /** URL syntax: https://host/owner/repo[.git][@ref][#subdir].
@@ -201,13 +231,15 @@ export async function fetchGitHubRepo(
     throw new Error("Only public github.com plugin sources are supported right now");
   const repo = url.pathname;
   const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(30_000)]);
-  const commit = JSON.parse(
+  // The list form omits the commit's diff, which on a large commit exceeds any sane limit.
+  const [commit] = JSON.parse(
     await read(
-      `https://api.github.com/repos${repo}/commits/${encodeURIComponent(ref.ref ?? "HEAD")}`,
+      `https://api.github.com/repos${repo}/commits?${ref.ref ? `sha=${encodeURIComponent(ref.ref)}&` : ""}per_page=1`,
       512_000,
       deadline,
     ),
-  ) as { sha?: string; commit?: { tree?: { sha?: string } } };
+  ) as Array<{ sha?: string; commit?: { tree?: { sha?: string } } }>;
+  if (!commit) throw new Error("Could not resolve plugin commit SHA");
   const sha = commit.sha;
   if (!sha || !FULL_SHA.test(sha)) throw new Error("Could not resolve plugin commit SHA");
   if (ref.ref && FULL_SHA.test(ref.ref) && ref.ref !== sha)
@@ -228,11 +260,16 @@ export async function fetchGitHubRepo(
     throw new Error("Plugin repository tree is incomplete");
   const prefix = ref.subdir ? `${ref.subdir}/` : "";
   const selected = tree.tree.filter((entry) => entry.path.startsWith(prefix));
+  const single = isSingleSkill(selected.map((entry) => entry.path.slice(prefix.length)));
+  const layout = (path: string) => (single ? `skills/${sourceName(ref)}/${path}` : path);
   const files: PluginRepoFile[] = [];
   const entries = selected.filter((entry) => {
     safePath(entry.path.slice(prefix.length));
     if (entry.mode === "120000" || entry.type === "commit") {
-      files.push({ path: entry.path, content: UNREADABLE_FILE });
+      files.push({
+        path: prefix + layout(entry.path.slice(prefix.length)),
+        content: UNREADABLE_FILE,
+      });
       return false;
     }
     return entry.type === "blob";
@@ -240,29 +277,33 @@ export async function fetchGitHubRepo(
   if (entries.length > MAX_TREE_ENTRIES) throw new Error("Plugin directory has too many files");
   let total = 0;
   let fetched = 0;
-  const wanted: string[] = [];
+  const wanted: Array<[string, string]> = [];
   for (const entry of entries) {
-    const path = entry.path.slice(prefix.length);
+    const path = layout(entry.path.slice(prefix.length));
     // Fetch only component text. Other paths are retained for skipped-part reporting.
     if (!isFetchedComponent(path)) {
-      files.push({ path: entry.path, content: "" });
+      files.push({ path: prefix + path, content: "" });
       continue;
     }
     // An oversized reference refuses only its own skill, not the whole plugin.
-    if (SKILL_COMPANION.test(path) && (entry.size ?? 0) > MAX_FILE_BYTES) {
-      files.push({ path: entry.path, content: OVERSIZED_FILE });
+    if (
+      (SKILL_COMPANION.test(path) || /^skills\/[^/]+\/SKILL\.md$/.test(path)) &&
+      (entry.size ?? 0) > MAX_FILE_BYTES
+    ) {
+      files.push({ path: prefix + path, content: OVERSIZED_FILE });
       continue;
     }
     if ((entry.size ?? 0) > MAX_FILE_BYTES) throw new Error("Plugin file is too large");
     if (++fetched > MAX_FILES) throw new Error("Plugin directory has too many files");
-    wanted.push(entry.path);
+    wanted.push([entry.path, prefix + path]);
   }
   const queue = [...wanted];
   await Promise.all(
     Array.from({ length: FETCH_CONCURRENCY }, async () => {
-      for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        const [remote, path] = next;
         const body = await read(
-          `https://raw.githubusercontent.com${repo}/${sha}/${path.split("/").map(encodeURIComponent).join("/")}`,
+          `https://raw.githubusercontent.com${repo}/${sha}/${remote.split("/").map(encodeURIComponent).join("/")}`,
           MAX_FILE_BYTES,
           deadline,
         );
@@ -281,9 +322,8 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Images, archives and other binary assets are left behind; a bot reads only text. */
 function companionRefusal(companions: Array<[string, string]>): string | null {
-  if (companions.some(([path]) => !SKILL_TEXT_FILE.test(path)))
-    return "Skills with scripts or other non-text files are not supported";
   if (companions.length > MAX_SKILL_FILES) return "Skill has too many files";
   if (companions.some(([, text]) => text === UNREADABLE_FILE))
     return "Skills with links or submodules are not supported";
@@ -302,6 +342,10 @@ function collectSkills(
   for (const [path, content] of files) {
     const match = /^skills\/([^/]+)\/SKILL\.md$/.exec(path);
     if (!match) continue;
+    if (content === OVERSIZED_FILE) {
+      skipped.push({ kind: "skill_invalid", name: path, reason: "Skill is too large" });
+      continue;
+    }
     const parsed = parseSkillMd(content);
     if ("error" in parsed) {
       skipped.push({ kind: "skill_invalid", name: path, reason: parsed.error });
@@ -310,7 +354,9 @@ function collectSkills(
     if (names.has(parsed.name.toLowerCase()))
       throw new Error("Plugin contains duplicate skill names");
     const folder = `skills/${match[1]}/`;
-    const companions = [...files].filter(([p]) => p.startsWith(folder) && p !== path);
+    const companions = [...files].filter(
+      ([p]) => p.startsWith(folder) && p !== path && SKILL_TEXT_FILE.test(p),
+    );
     const refusal = companionRefusal(companions.map(([p, text]) => [p.slice(folder.length), text]));
     // A recipe whose scripts would be missing must not install half-working.
     if (refusal) {
@@ -502,6 +548,8 @@ function collectMcpServers(
 export function parsePluginDirectory(input: {
   files: PluginRepoFile[];
   resolvedSha: string;
+  /** Names a plugin that ships skills without a manifest, as most skill repos do. */
+  fallbackName?: string;
 }): ParsedPlugin {
   if (!FULL_SHA.test(input.resolvedSha))
     throw new Error("Plugin requires a full resolved commit SHA");
@@ -516,16 +564,54 @@ export function parsePluginDirectory(input: {
     if (files.has(path)) throw new Error("Plugin contains duplicate file paths");
     files.set(path, file.content);
   }
+  const fallbackName = pluginNameFrom(input.fallbackName ?? "");
+  if (isSingleSkill(files.keys())) {
+    const moved = new Map<string, string>();
+    for (const [path, content] of files) moved.set(`skills/${fallbackName}/${path}`, content);
+    files.clear();
+    for (const entry of moved) files.set(...entry);
+  }
   const manifestPath = MANIFESTS.find((path) => files.has(path));
-  if (!manifestPath) throw new Error("No plugin manifest found");
-  const raw: unknown = JSON.parse(files.get(manifestPath) ?? "");
+  if (!manifestPath) {
+    const hasParts = [...files.keys()].some(
+      (path) =>
+        /^skills\/[^/]+\/SKILL\.md$/.test(path) || AGENT_FILE.test(path) || COMMAND_FILE.test(path),
+    );
+    if (!hasParts) {
+      const folders = [...files.keys()].flatMap((path) => {
+        const manifest = [...MANIFESTS].reverse().find((name) => path.endsWith(`/${name}`));
+        if (manifest) return [path.slice(0, -manifest.length - 1)];
+        const skill = /^(.+)\/SKILL\.md$/.exec(path);
+        return skill ? [skill[1]!] : [];
+      });
+      // A plugin's own skill folders are not offered beside the plugin.
+      const top = [...new Set(folders)].filter(
+        (folder) => !folders.some((other) => folder.startsWith(`${other}/`)),
+      );
+      if (top.length)
+        throw new Error(
+          `This repository holds several plugins or skills. Add one by its folder, such as ${top
+            .sort()
+            .slice(0, 3)
+            .map((folder) => `#${folder}`)
+            .join(", ")}`,
+        );
+      throw new Error("No skills or plugin manifest found");
+    }
+  }
+  const raw: unknown = manifestPath
+    ? JSON.parse(files.get(manifestPath) ?? "")
+    : { name: fallbackName };
   if (!object(raw)) throw new Error("Plugin manifest must be an object");
-  const format =
-    manifestPath === "plugin.json"
+  const format = !manifestPath
+    ? "claude"
+    : manifestPath === "plugin.json"
       ? "agent-plugins"
       : manifestPath.startsWith(".cursor")
         ? "cursor"
-        : "grok";
+        : manifestPath.startsWith(".claude")
+          ? "claude"
+          : "grok";
   const schema = format === "agent-plugins" ? raw.$schema : undefined;
   if (format === "agent-plugins" && (typeof schema !== "string" || !SCHEMAS.has(schema)))
     throw new Error("Unsupported Agent Plugins schema");
@@ -636,9 +722,8 @@ export function classifyPluginFiles(
   }
   for (const [dir, files] of skillDirs) {
     if (!files.includes("SKILL.md")) return "incomplete";
-    const companions = files.filter((file) => file !== "SKILL.md");
-    if (companions.length > MAX_SKILL_FILES || companions.some((f) => !SKILL_TEXT_FILE.test(f)))
-      return "incomplete";
+    const companions = files.filter((file) => file !== "SKILL.md" && SKILL_TEXT_FILE.test(file));
+    if (companions.length > MAX_SKILL_FILES) return "incomplete";
     const bytes = companions.map((file) => sizes?.get(`skills/${dir}/${file}`) ?? 0);
     if (
       bytes.some((size) => size > MAX_FILE_BYTES) ||
@@ -678,7 +763,14 @@ export async function previewPluginInstall(options: {
     }));
   if (source.subdir && !files.length)
     throw new Error(`Plugin subdirectory "${source.subdir}" not found`);
-  return { ...parsePluginDirectory({ files, resolvedSha: repo.resolvedSha }), source };
+  return {
+    ...parsePluginDirectory({
+      files,
+      resolvedSha: repo.resolvedSha,
+      fallbackName: sourceName(source),
+    }),
+    source,
+  };
 }
 
 /** Public preview deliberately excludes skill bodies and all header values. */
