@@ -217,4 +217,6 @@ export function builtinAgentSkills(): typeof HARDCODED_SKILLS {
   return [...HARDCODED_SKILLS, ...dropIns];
 }
 
+export const HARDCODED_SKILL_NAMES = new Set(HARDCODED_SKILLS.map((skill) => skill.name));
+
 export const BUILTIN_AGENT_SKILLS = builtinAgentSkills();

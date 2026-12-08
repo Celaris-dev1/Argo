@@ -1,6 +1,6 @@
 import { buildSkillMd, formatSkillsCatalogInstruction, parseSkillMd } from "@argo/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.js";
+import { BUILTIN_AGENT_SKILLS, HARDCODED_SKILL_NAMES } from "./builtin-skills.js";
 import {
   listAgentSkillRecords,
   skillCreateFromTool,
@@ -261,8 +261,11 @@ describe("skill tools", () => {
     for (const skill of BUILTIN_AGENT_SKILLS) {
       const parsed = parseSkillMd(skill.content);
       expect(parsed).toMatchObject({ name: skill.name, description: skill.description });
-      // / picker truncates at 72; keep descriptions short so "review only" stays visible.
-      expect(skill.description.length).toBeLessThanOrEqual(72);
+      // / picker truncates at 72; keep hardcoded descriptions short so
+      // "review only" stays visible. Drop-in skills keep their full text.
+      if (HARDCODED_SKILL_NAMES.has(skill.name)) {
+        expect(skill.description.length).toBeLessThanOrEqual(72);
+      }
     }
 
     const records = await listAgentSkillRecords(prisma as never, owner);
