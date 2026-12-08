@@ -124,10 +124,23 @@ export function skillCatalogLine(entry: Pick<SkillCatalogEntry, "name" | "descri
 
 export function formatSkillsCatalogInstruction(entries: SkillCatalogEntry[]): string | undefined {
   if (entries.length === 0) return undefined;
-  const lines = entries.slice(0, 50).map(skillCatalogLine).join("\n");
+  // Full description lines are capped, but user/plugin skills always get one:
+  // a large bundled set must never hide the user's own skills. Overflow
+  // skills are still discoverable by name on one compact line.
+  const own = entries.filter((entry) => entry.source !== "builtin");
+  const builtin = entries.filter((entry) => entry.source === "builtin");
+  const full = [...own, ...builtin].slice(0, 50);
+  const overflow = [...own, ...builtin].slice(50);
+  const lines = full.map(skillCatalogLine).join("\n");
+  const overflowLine =
+    overflow.length > 0
+      ? `\nMore skills (call skill_read with the name to load one): ${overflow
+          .map((entry) => entry.name)
+          .join(", ")}`
+      : "";
   return [
     "Available Claude Agent Skills (SKILL.md recipes shared across assistants; generic how-tos, not account-specific routines). The Pi runtime already understands this format; we persist and inject them:",
-    lines,
+    lines + overflowLine,
     "When a skill matches the user's request, call skill_read for that name and follow it immediately. Prefer matching skills over improvising multi-step recipes.",
     "Users can force a skill with /Name in the composer. Routines may mention a skill as @Name — that loads the skill at fire time.",
     "Create a skill with skill_create when a multi-step task is worth repeating (or when asked). After creating one, mention /Name so the user can open it.",

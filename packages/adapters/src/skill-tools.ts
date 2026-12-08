@@ -8,7 +8,7 @@ import {
 } from "@argo/core";
 import type { PrismaClient } from "@argo/db";
 import { availableInSpace } from "@argo/db";
-import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.js";
+import { builtinAgentSkills } from "./builtin-skills.js";
 
 export const SKILL_TOOL_NAMES = new Set([
   "skill_read",
@@ -52,12 +52,15 @@ function toRecord(row: AgentSkillRow): SkillRecord & { id: string } {
   };
 }
 
-function builtinRecords(): Array<SkillRecord & { id: string }> {
-  return BUILTIN_AGENT_SKILLS.map((skill) => ({
+function builtinRecords(): Array<
+  SkillRecord & { id: string; files?: Record<string, string> }
+> {
+  return builtinAgentSkills().map((skill) => ({
     id: `builtin:${skill.name}`,
     name: skill.name,
     description: skill.description,
     content: skill.content,
+    files: skill.files,
     source: "builtin" as const,
     readOnly: true,
   }));
@@ -141,13 +144,16 @@ export async function skillReadFromTool(
 ): Promise<Record<string, unknown>> {
   const skill = await findOwnedSkill(prisma, owner, input);
   if (!skill) return { error: "Skill not found." };
-  const row = skill.id.startsWith("builtin:")
-    ? null
-    : await prisma.agentSkill.findFirst({
-        where: { id: skill.id, ...availableInSpace(owner) },
-        select: { files: true },
-      });
-  const files = skillFiles(row?.files);
+  const files = skill.id.startsWith("builtin:")
+    ? skillFiles((skill as { files?: unknown }).files)
+    : skillFiles(
+        (
+          await prisma.agentSkill.findFirst({
+            where: { id: skill.id, ...availableInSpace(owner) },
+            select: { files: true },
+          })
+        )?.files,
+      );
   const paths = Object.keys(files).sort();
   const wanted = input.file?.trim().replace(/^\.\//, "");
   if (wanted) {

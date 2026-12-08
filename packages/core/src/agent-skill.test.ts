@@ -416,6 +416,22 @@ describe("skill prompt helpers", () => {
     expect(line).toContain("skill_read");
     expect(line).toContain("Prefer matching skills");
   });
+
+  it("keeps user skills visible when many builtin skills overflow the catalog", () => {
+    const builtin = Array.from({ length: 105 }, (_, i) => ({
+      name: `builtin-${i}`,
+      description: `Builtin ${i}`,
+      source: "builtin" as const,
+      readOnly: true,
+    }));
+    const line = formatSkillsCatalogInstruction([
+      ...builtin,
+      { name: "Mine", description: "My own skill", source: "user", readOnly: false },
+    ]);
+    expect(line).toContain("- Mine: My own skill");
+    expect(line).toContain("More skills");
+    expect(line).toContain("builtin-104");
+  });
 });
 
 describe("SKILL.md quoted frontmatter values", () => {

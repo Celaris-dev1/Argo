@@ -5,7 +5,7 @@ import type { PluginPreview } from "@argo/contracts";
 import { McpServerConfigInput } from "@argo/contracts";
 import { buildSkillMd, findSkillByName, parseSkillMd } from "@argo/core";
 import { z } from "zod";
-import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.js";
+import { builtinAgentSkills } from "./builtin-skills.js";
 import { assertNoSensitiveQuery } from "./connector-http.js";
 import { fetchSafeWebText } from "./web-ssrf.js";
 
@@ -648,7 +648,7 @@ export function parsePluginDirectory(input: {
     ...collectCommands(files, names, skipped),
   ]) {
     // A skill named like a built-in one repeats it; every user already has the built-in.
-    if (findSkillByName(BUILTIN_AGENT_SKILLS, skill.name)) builtinNames.push(skill.name);
+    if (findSkillByName(builtinAgentSkills(), skill.name)) builtinNames.push(skill.name);
     else skills.push(skill);
   }
   skills.sort((a, b) => a.name.localeCompare(b.name));

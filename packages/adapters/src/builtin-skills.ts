@@ -1,4 +1,5 @@
 import { buildSkillMd } from "@argo/core";
+import { loadDropInSkills } from "./drop-in-skills.js";
 
 /**
  * Built-in Agent Skills (SKILL.md recipes) available to every user.
@@ -194,12 +195,28 @@ const SKILLS: Array<{ name: string; description: string; body: string }> = [
   },
 ];
 
-export const BUILTIN_AGENT_SKILLS: Array<{
+const HARDCODED_SKILLS: Array<{
   name: string;
   description: string;
   content: string;
+  files?: Record<string, string>;
 }> = SKILLS.map(({ name, description, body }) => ({
   name,
   description,
   content: buildSkillMd({ name, description, body }),
 }));
+
+/**
+ * Hardcoded skills first, then drop-in skills (bundled `skills/` plus
+ * anything dropped into $ARGO_SKILLS_DIR / /data/skills). Hardcoded wins
+ * on a name clash; user skills still override both via mergeBuiltinSkills.
+ */
+export function builtinAgentSkills(): typeof HARDCODED_SKILLS {
+  const seen = new Set(HARDCODED_SKILLS.map((skill) => skill.name.toLowerCase()));
+  const dropIns = loadDropInSkills().filter(
+    (skill) => !seen.has(skill.name.toLowerCase()),
+  );
+  return [...HARDCODED_SKILLS, ...dropIns];
+}
+
+export const BUILTIN_AGENT_SKILLS = builtinAgentSkills();
