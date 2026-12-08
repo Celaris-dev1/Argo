@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseSkillMd } from "@argo/core";
 
@@ -45,7 +45,7 @@ export function dropInSkillDirs(env: NodeJS.ProcessEnv = process.env): string[] 
 function loadFromDir(dir: string): DropInSkill[] {
   if (!existsSync(dir)) return [];
   const skills: DropInSkill[] = [];
-  let entries;
+  let entries: Dirent[];
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
@@ -69,9 +69,7 @@ function loadFromDir(dir: string): DropInSkill[] {
         }
       }
       skills.push({ name: parsed.name, description: parsed.description, content, files });
-    } catch {
-      continue;
-    }
+    } catch {}
   }
   return skills.sort((a, b) => a.name.localeCompare(b.name));
 }

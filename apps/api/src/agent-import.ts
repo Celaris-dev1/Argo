@@ -1,11 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SecretStore } from "@argo/adapter-kit";
 import type { AgentImportSettings, ImportedMcpServer } from "@argo/adapters";
-import {
-  builtinAgentSkills,
-  isCatalogModelChoice,
-  readAgentImportSettings,
-} from "@argo/adapters";
+import { builtinAgentSkills, isCatalogModelChoice, readAgentImportSettings } from "@argo/adapters";
 import type {
   Actor,
   AgentImportCreateInput,

@@ -213,9 +213,7 @@ const HARDCODED_SKILLS: Array<{
  */
 export function builtinAgentSkills(): typeof HARDCODED_SKILLS {
   const seen = new Set(HARDCODED_SKILLS.map((skill) => skill.name.toLowerCase()));
-  const dropIns = loadDropInSkills().filter(
-    (skill) => !seen.has(skill.name.toLowerCase()),
-  );
+  const dropIns = loadDropInSkills().filter((skill) => !seen.has(skill.name.toLowerCase()));
   return [...HARDCODED_SKILLS, ...dropIns];
 }
 

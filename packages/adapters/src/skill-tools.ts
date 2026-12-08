@@ -52,9 +52,7 @@ function toRecord(row: AgentSkillRow): SkillRecord & { id: string } {
   };
 }
 
-function builtinRecords(): Array<
-  SkillRecord & { id: string; files?: Record<string, string> }
-> {
+function builtinRecords(): Array<SkillRecord & { id: string; files?: Record<string, string> }> {
   return builtinAgentSkills().map((skill) => ({
     id: `builtin:${skill.name}`,
     name: skill.name,
