@@ -1,4 +1,4 @@
-import { BUILTIN_AGENT_SKILLS } from "@argo/adapters";
+import { builtinAgentSkills } from "@argo/adapters";
 import type { Actor, AgentSkill, AgentSkillSource } from "@argo/contracts";
 import type { SkillSource } from "@argo/core";
 import {
@@ -47,7 +47,7 @@ export function mapAgentSkill(row: AgentSkillRow): AgentSkill {
 }
 
 function builtinCatalog(): AgentSkill[] {
-  return BUILTIN_AGENT_SKILLS.map((skill) => ({
+  return builtinAgentSkills().map((skill) => ({
     id: `builtin:${skill.name}`,
     name: skill.name,
     description: skill.description,

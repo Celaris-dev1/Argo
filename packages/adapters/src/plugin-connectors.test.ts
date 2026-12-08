@@ -253,7 +253,9 @@ describe("portable plugin parser", () => {
       hasConnector: false,
       skillCount: 1,
     });
-    expect(classifyPluginFiles(["skills/a/SKILL.md", "skills/a/run.sh"])).toBe("incomplete");
+    expect(
+      classifyPluginFiles(["skills/a/SKILL.md", "skills/a/run.sh", "skills/a/logo.png"]),
+    ).toEqual({ hasConnector: false, skillCount: 1 });
     expect(classifyPluginFiles(["mcp.json"])).toBeNull();
     expect(
       classifyPluginFiles(["mcp.json"], JSON.stringify({ mcpServers: { x: { command: "npx" } } })),
@@ -320,14 +322,66 @@ describe("portable plugin parser", () => {
     ]);
     expect(preview.skipped).toEqual([]);
   });
-  it("does not install a skill whose scripts would be missing", () => {
+  it("keeps a skill's scripts as text and leaves binary assets behind", () => {
     const preview = parse([
       ...files(),
       { path: "skills/nested/deeper/SKILL.md", content: skill },
-      { path: "skills/example-skill/scripts/run.py", content: "" },
+      { path: "skills/example-skill/scripts/run.py", content: "print(1)" },
+      { path: "skills/example-skill/assets/mark.png", content: "" },
     ]);
-    expect(preview.skills).toEqual([]);
-    expect(preview.skipped[0]?.reason).toMatch(/scripts/);
+    expect(preview.skills).toEqual([
+      expect.objectContaining({ files: { "scripts/run.py": "print(1)" } }),
+    ]);
+    expect(preview.skipped).toEqual([]);
+  });
+  it("reads Claude Code plugins and skill repos without a manifest", () => {
+    const claude = parsePluginDirectory({
+      resolvedSha: SHA,
+      files: [
+        {
+          path: ".claude-plugin/plugin.json",
+          content: JSON.stringify({ name: "audits", author: { name: "A" } }),
+        },
+        { path: "skills/example-skill/SKILL.md", content: skill },
+      ],
+    });
+    expect(claude).toMatchObject({
+      format: "claude",
+      name: "audits",
+      skills: [{ name: "example-skill" }],
+    });
+    const bare = parsePluginDirectory({
+      resolvedSha: SHA,
+      fallbackName: "Team_Skills",
+      files: [{ path: "skills/example-skill/SKILL.md", content: skill }],
+    });
+    expect(bare).toMatchObject({ name: "team-skills", skills: [{ name: "example-skill" }] });
+    const single = parsePluginDirectory({
+      resolvedSha: SHA,
+      fallbackName: "example-skill",
+      files: [
+        { path: "SKILL.md", content: skill },
+        { path: "references/guide.md", content: "guide" },
+      ],
+    });
+    expect(single.skills).toEqual([
+      expect.objectContaining({ name: "example-skill", files: { "references/guide.md": "guide" } }),
+    ]);
+  });
+  it("points a collection repo at one of its folders", () => {
+    expect(() =>
+      parsePluginDirectory({
+        resolvedSha: SHA,
+        files: [
+          { path: "plugins/b/.claude-plugin/plugin.json", content: "{}" },
+          { path: "plugins/a/.claude-plugin/plugin.json", content: "{}" },
+          { path: "README.md", content: "" },
+        ],
+      }),
+    ).toThrow(/#plugins\/a, #plugins\/b/);
+    expect(() =>
+      parsePluginDirectory({ resolvedSha: SHA, files: [{ path: "README.md", content: "" }] }),
+    ).toThrow(/No skills/);
   });
   it("refuses a skill whose reference files exceed the caps", () => {
     const many = Array.from({ length: 41 }, (_, i) => ({
@@ -412,8 +466,8 @@ describe("GitHub acquisition", () => {
     ],
   ) {
     return vi.fn(async (url: string) => {
-      if (url.includes("/commits/"))
-        return JSON.stringify({ sha: SHA, commit: { tree: { sha: TREE } } });
+      if (url.includes("/commits?"))
+        return JSON.stringify([{ sha: SHA, commit: { tree: { sha: TREE } } }]);
       if (url.includes("/git/trees/")) return JSON.stringify({ tree: entries, truncated: false });
       return JSON.stringify(manifest);
     });
@@ -427,7 +481,7 @@ describe("GitHub acquisition", () => {
     );
     expect(repo.resolvedSha).toBe(SHA);
     expect(read.mock.calls.map((c) => c[0])).toEqual([
-      "https://api.github.com/repos/example/plugin/commits/main",
+      "https://api.github.com/repos/example/plugin/commits?sha=main&per_page=1",
       `https://api.github.com/repos/example/plugin/git/trees/${TREE}?recursive=1`,
       `https://raw.githubusercontent.com/example/plugin/${SHA}/plugin.json`,
     ]);
@@ -441,8 +495,8 @@ describe("GitHub acquisition", () => {
       { path: "docs", mode: "160000", type: "commit" },
     ];
     const read = vi.fn(async (url: string) => {
-      if (url.includes("/commits/"))
-        return JSON.stringify({ sha: SHA, commit: { tree: { sha: TREE } } });
+      if (url.includes("/commits?"))
+        return JSON.stringify([{ sha: SHA, commit: { tree: { sha: TREE } } }]);
       if (url.includes("/git/trees/")) return JSON.stringify({ tree, truncated: false });
       const name = /skills\/([^/]+)\/SKILL\.md$/.exec(url)?.[1];
       return name
@@ -508,10 +562,37 @@ describe("GitHub acquisition", () => {
     await expect(
       fetchGitHubRepo(parsePluginSource("https://github.com/a/b"), undefined, async (url) =>
         url.includes("commits")
-          ? JSON.stringify({ sha: SHA, commit: { tree: { sha: TREE } } })
+          ? JSON.stringify([{ sha: SHA, commit: { tree: { sha: TREE } } }])
           : JSON.stringify({ tree: [], truncated: true }),
       ),
     ).rejects.toThrow(/incomplete/);
+  });
+  it("installs one skill folder linked from a GitHub page", async () => {
+    const read = vi.fn(async (url: string) => {
+      if (url.includes("/commits?"))
+        return JSON.stringify([{ sha: SHA, commit: { tree: { sha: TREE } } }]);
+      if (url.includes("/git/trees/"))
+        return JSON.stringify({
+          truncated: false,
+          tree: [
+            { path: "skills/pdf/SKILL.md", type: "blob", mode: "100644", size: 80 },
+            { path: "skills/pdf/scripts/fill.py", type: "blob", mode: "100644", size: 8 },
+            { path: "skills/pdf/logo.png", type: "blob", mode: "100644", size: 8 },
+          ],
+        });
+      return url.endsWith("SKILL.md") ? skill : "print(1)";
+    });
+    const preview = await previewPluginInstall({
+      source: "https://github.com/example/skills/tree/main/skills/pdf",
+      fetcher: (ref, signal) => fetchGitHubRepo(ref, signal, read),
+    });
+    expect(preview.name).toBe("pdf");
+    expect(preview.skills).toEqual([
+      expect.objectContaining({ name: "example-skill", files: { "scripts/fill.py": "print(1)" } }),
+    ]);
+    expect(read.mock.calls.map((c) => c[0])).not.toContainEqual(
+      expect.stringContaining("logo.png"),
+    );
   });
   it("scopes to a monorepo plugin subdirectory", async () => {
     const preview = await previewPluginInstall({

@@ -2663,6 +2663,10 @@ msgstr "已中斷連結 {disconnectName}。"
 msgid "Disconnecting…"
 msgstr "正在中斷…"
 
+#: src/components/SidebarFooter.tsx
+msgid "Discord"
+msgstr ""
+
 #: src/components/AskCard.tsx
 #: src/components/ComputerUpdateProgress.tsx
 #: src/components/PasskeyOffer.tsx

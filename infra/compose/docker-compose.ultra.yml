@@ -73,6 +73,7 @@ services:
       GRAPHILE_WORKER_CONCURRENCY: ${GRAPHILE_WORKER_CONCURRENCY:-1}
       ARGO_COMPUTER_HEADLESS: "1"
       # One extra model call per long run; leave on unless tokens are tight.
+      ARGO_SKILLS_DIR: ${ARGO_SKILLS_DIR:-/data/skills}
       ARGO_SKILL_LEARNING: ${ARGO_SKILL_LEARNING:-on}
 
   web:

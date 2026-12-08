@@ -2662,6 +2662,10 @@ msgstr "{disconnectName} 연결을 해제했습니다."
 msgid "Disconnecting…"
 msgstr "연결 해제 중…"
 
+#: src/components/SidebarFooter.tsx
+msgid "Discord"
+msgstr ""
+
 #: src/components/AskCard.tsx
 #: src/components/ComputerUpdateProgress.tsx
 #: src/components/PasskeyOffer.tsx

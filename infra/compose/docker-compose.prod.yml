@@ -275,6 +275,7 @@ x-app-environment: &app-environment
   no_proxy: ${no_proxy:-${NO_PROXY:-}}
   ARGO_CODING_STALL_MINUTES:
   ARGO_COMPUTER_HEADLESS:
+  ARGO_SKILLS_DIR:
   ARGO_SKILL_LEARNING:
   ARGO_SKILL_LEARNING_MIN_TOOLS:
 

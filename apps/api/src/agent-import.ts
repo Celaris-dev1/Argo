@@ -1,11 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SecretStore } from "@argo/adapter-kit";
 import type { AgentImportSettings, ImportedMcpServer } from "@argo/adapters";
-import {
-  BUILTIN_AGENT_SKILLS,
-  isCatalogModelChoice,
-  readAgentImportSettings,
-} from "@argo/adapters";
+import { builtinAgentSkills, isCatalogModelChoice, readAgentImportSettings } from "@argo/adapters";
 import type {
   Actor,
   AgentImportCreateInput,
@@ -155,7 +151,7 @@ async function takenNames(db: Reader, actor: Actor) {
   });
   return {
     spaceMemoryPaths: documents.map((document) => document.path),
-    skillNames: [...skills, ...BUILTIN_AGENT_SKILLS].map((skill) => skill.name),
+    skillNames: [...skills, ...builtinAgentSkills()].map((skill) => skill.name),
     mcpSlugs: servers.map((server) => server.slug),
   };
 }

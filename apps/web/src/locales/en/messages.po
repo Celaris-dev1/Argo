@@ -2662,6 +2662,10 @@ msgstr "Disconnected {disconnectName}."
 msgid "Disconnecting…"
 msgstr "Disconnecting…"
 
+#: src/components/SidebarFooter.tsx
+msgid "Discord"
+msgstr "Discord"
+
 #: src/components/AskCard.tsx
 #: src/components/ComputerUpdateProgress.tsx
 #: src/components/PasskeyOffer.tsx
