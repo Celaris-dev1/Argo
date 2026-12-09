@@ -174,6 +174,13 @@ export function shardPeerUrl(
   return undefined;
 }
 
+/** Marks a request already delegated once, so a misrouted peer never loops or acts locally. */
+export const SHARD_FORWARDED_HEADER = "x-argo-shard-forwarded";
+/** Authenticates the delegating shard API; see shardPeerSecret. */
+export const SHARD_PEER_SECRET_HEADER = "x-argo-peer-secret";
+/** The caller's Authorization, relocated when a peer edge token takes its place. */
+export const SHARD_PEER_AUTHORIZATION_HEADER = "x-argo-peer-authorization";
+
 /**
  * Claim every computer of a dead shard for this stack's shard, bumping
  * hostEpoch so claims CASed on the old epoch fail on a revived old host.

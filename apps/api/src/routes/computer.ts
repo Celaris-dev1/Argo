@@ -32,6 +32,9 @@ import {
   resolveBotWorkspacePath,
   resolveShardConfig,
   revokeScreenControl,
+  SHARD_FORWARDED_HEADER,
+  SHARD_PEER_AUTHORIZATION_HEADER,
+  SHARD_PEER_SECRET_HEADER,
   scheduleComputerControlExpiry,
   scheduleComputerSleep,
   screenLeaseIdForRun,
@@ -66,6 +69,7 @@ import {
   resolveBusyBotName,
   toComputerStatus,
 } from "../computer-status.js";
+import { shardPeerSecret, shardPeerToken } from "../peer-auth.js";
 import type { RouterDeps } from "../router.js";
 import type { RouterContext } from "./context.js";
 import { computerContext, isRecordNotFound } from "./shared.js";
@@ -75,8 +79,8 @@ const MAX_COMPUTER_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 /** Each command writes a running and a done event, so this keeps about 100 commands. */
 const COMPUTER_COMMAND_HISTORY_EVENTS = 200;
 
-/** Marks a request already delegated once, so a misrouted peer never loops or acts locally. */
-export const SHARD_FORWARDED_HEADER = "x-argo-shard-forwarded";
+export { SHARD_FORWARDED_HEADER };
+
 const PEER_DELEGATE_TIMEOUT_MS = 10 * 60 * 1000;
 const PEER_ERROR_CODES = new Set([
   "BAD_REQUEST",
@@ -120,6 +124,18 @@ export async function delegateForeignComputerOp<T>(
     const value = context.headers.get(name);
     if (value) headers.set(name, value);
   }
+  const owner = computerShardOwner(computerShard, config);
+  const peerToken = shardPeerToken(owner, deps.env);
+  if (peerToken) {
+    // The peer sits behind a private edge that authenticates Authorization
+    // itself; relocate the caller's so the peer API can restore it after
+    // checking the peer secret.
+    const callerAuthorization = headers.get("authorization");
+    if (callerAuthorization) headers.set(SHARD_PEER_AUTHORIZATION_HEADER, callerAuthorization);
+    headers.set("authorization", `Bearer ${peerToken}`);
+  }
+  const peerSecret = shardPeerSecret(deps.env);
+  if (peerSecret) headers.set(SHARD_PEER_SECRET_HEADER, peerSecret);
   headers.set(SHARD_FORWARDED_HEADER, config.shard);
   const timeout = AbortSignal.timeout(PEER_DELEGATE_TIMEOUT_MS);
   let response: Response;
@@ -156,6 +172,37 @@ export async function delegateForeignComputerOp<T>(
     });
   }
   return body.json as T;
+}
+
+/**
+ * A screen/terminal capability sealed on the owning shard names a target
+ * only that shard's web proxy can reach. When the operation was delegated
+ * from another shard, seal again around this shard's own web origin
+ * (ARGO_PEER_WEB_URL, behind its private edge token) so the caller's web
+ * proxy hops here first and this proxy then reaches the computer.
+ */
+export function shardScreenUrl(
+  sealedUrl: string,
+  scope: Parameters<typeof addScreenProxyCapability>[3],
+  context: { headers?: Headers },
+  secret: string,
+  origin: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (!context.headers?.has(SHARD_FORWARDED_HEADER)) return sealedUrl;
+  const peerWeb = env.ARGO_PEER_WEB_URL?.trim().replace(/\/$/, "");
+  const peerToken = env.ARGO_PEER_WEB_TOKEN?.trim();
+  if (!peerWeb || !peerToken) return sealedUrl;
+  let innerPath: string;
+  try {
+    innerPath = new URL(sealedUrl).pathname;
+  } catch {
+    return sealedUrl;
+  }
+  if (!innerPath.startsWith("/novnc/session/")) return sealedUrl;
+  return addScreenProxyCapability(`${peerWeb}${innerPath}`, secret, origin, scope, Date.now(), {
+    authorization: `Bearer ${peerToken}`,
+  });
 }
 
 export function computerRoutes(ctx: RouterContext) {
@@ -932,10 +979,21 @@ export function computerRoutes(ctx: RouterContext) {
         if (!session) return { url: null };
         await keepComputerAwake(deps, computer.id);
         return {
-          url: addScreenProxyCapability(
-            withViewOnly(session.url, false),
-            deps.env.screenProxySecret,
-            deps.env.webOrigin,
+          url: shardScreenUrl(
+            addScreenProxyCapability(
+              withViewOnly(session.url, false),
+              deps.env.screenProxySecret,
+              deps.env.webOrigin,
+              {
+                botId: bot.id,
+                computerId: computer.id,
+                botGeneration: bot.screenGeneration,
+                computerGeneration: computer.screenGeneration,
+                controlLeaseId: computer.controlLeaseId,
+              },
+              undefined,
+              session.headers,
+            ),
             {
               botId: bot.id,
               computerId: computer.id,
@@ -943,8 +1001,9 @@ export function computerRoutes(ctx: RouterContext) {
               computerGeneration: computer.screenGeneration,
               controlLeaseId: computer.controlLeaseId,
             },
-            undefined,
-            session.headers,
+            context,
+            deps.env.screenProxySecret,
+            deps.env.webOrigin,
           ),
         };
       }),
@@ -995,10 +1054,21 @@ export function computerRoutes(ctx: RouterContext) {
           !(hasActiveComputerControl(bot.computer) && bot.computer.controlBotId === bot.id),
         );
         return {
-          url: addScreenProxyCapability(
-            viewUrl,
-            deps.env.screenProxySecret,
-            deps.env.webOrigin,
+          url: shardScreenUrl(
+            addScreenProxyCapability(
+              viewUrl,
+              deps.env.screenProxySecret,
+              deps.env.webOrigin,
+              {
+                botId: bot.id,
+                computerId: computer.id,
+                botGeneration: bot.screenGeneration,
+                computerGeneration: computer.screenGeneration,
+                controlLeaseId: computer.controlLeaseId,
+              },
+              undefined,
+              session.headers,
+            ),
             {
               botId: bot.id,
               computerId: computer.id,
@@ -1006,8 +1076,9 @@ export function computerRoutes(ctx: RouterContext) {
               computerGeneration: computer.screenGeneration,
               controlLeaseId: computer.controlLeaseId,
             },
-            undefined,
-            session.headers,
+            context,
+            deps.env.screenProxySecret,
+            deps.env.webOrigin,
           ),
         };
       }),
