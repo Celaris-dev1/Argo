@@ -21,6 +21,7 @@
  *      object storage, so a computer whose last checkpoint never landed keeps
  *      its previous stored revision rather than the dead host's disk.
  */
+import { createHash } from "node:crypto";
 import type { PrismaClient } from "@argo/db";
 
 export interface ShardConfig {
@@ -172,6 +173,51 @@ export function shardPeerUrl(
     }
   }
   return undefined;
+}
+
+/** Marks a request already delegated once, so a misrouted peer never loops or acts locally. */
+export const SHARD_FORWARDED_HEADER = "x-argo-shard-forwarded";
+/** Authenticates the delegating shard API; see shardPeerSecret. */
+export const SHARD_PEER_SECRET_HEADER = "x-argo-peer-secret";
+/** The caller's Authorization, relocated when a peer edge token takes its place. */
+export const SHARD_PEER_AUTHORIZATION_HEADER = "x-argo-peer-authorization";
+
+/**
+ * Bearer token for a peer API published behind a private edge (e.g. an
+ * Instabox private port), from ARGO_SHARD_PEER_TOKENS="k=...,n=...". The
+ * edge consumes Authorization, so delegation moves the caller's own
+ * Authorization to a peer header the receiving API restores after checking
+ * the peer secret below.
+ */
+export function shardPeerToken(
+  owner: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  if (!owner) return undefined;
+  for (const entry of (env.ARGO_SHARD_PEER_TOKENS ?? "").split(",")) {
+    const eq = entry.indexOf("=");
+    if (eq <= 0 || entry.slice(0, eq).trim() !== owner) continue;
+    return entry.slice(eq + 1).trim() || undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Shared secret authenticating a delegated computer operation between shard
+ * APIs. Explicit ARGO_SHARD_PEER_SECRET wins; otherwise it is derived from
+ * SCREEN_PROXY_SECRET, which every stack already shares, so no new secret
+ * has to be distributed. Undefined when neither is configured: delegation
+ * then carries no peer secret and receivers must not trust forwarded
+ * headers (they fail safe with the usual conflict).
+ */
+export function shardPeerSecret(
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const explicit = env.ARGO_SHARD_PEER_SECRET?.trim();
+  if (explicit) return explicit;
+  const base = env.SCREEN_PROXY_SECRET?.trim();
+  if (!base) return undefined;
+  return createHash("sha256").update(`argo-shard-peer:${base}`).digest("hex");
 }
 
 /**

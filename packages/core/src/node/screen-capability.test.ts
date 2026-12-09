@@ -359,4 +359,33 @@ describe("remote screen capability reuse", () => {
     const local = "http://127.0.0.1:49152/embed.html?path=websockify%3Ftoken%3Dview-1";
     expect(issued(1_000_000, scope, local)).not.toBe(issued(1_000_001, scope, local));
   });
+
+  it("keeps suffix requests under an inner shard capability", () => {
+    const inner = new URL(
+      sealScreenCapability(
+        "http://127.0.0.1:6080/vnc.html?view_only=true",
+        "secret",
+        "https://app.example",
+        scope,
+        100,
+      ),
+    );
+    const outer = new URL(
+      sealScreenCapability(
+        `https://5173-peer.example${inner.pathname}`,
+        "secret",
+        "https://app.example",
+        scope,
+        100,
+        { authorization: "Bearer edge" },
+      ),
+    );
+    expect(openScreenCapability(outer.pathname, "secret", 101)?.target.path).toBe(inner.pathname);
+    expect(openScreenCapability(`${outer.pathname}/websockify`, "secret", 101)?.target.path).toBe(
+      `${inner.pathname}/websockify`,
+    );
+    expect(openScreenCapability(`${outer.pathname}/app/ui.js`, "secret", 101)?.target.path).toBe(
+      `${inner.pathname}/app/ui.js`,
+    );
+  });
 });

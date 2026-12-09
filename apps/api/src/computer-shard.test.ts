@@ -69,3 +69,30 @@ describe("foreign-shard computer delegation", () => {
     ).rejects.toMatchObject({ code: "CONFLICT", message: "Computer is busy" });
   });
 });
+
+describe("peer edge token delegation", () => {
+  it("relocates caller authorization and adds the peer secret", async () => {
+    const peerEnv = {
+      ARGO_SHARD: "i",
+      ARGO_SHARDS: "i,k,n,p",
+      ARGO_SHARD_PEER_URLS: "k=https://peer.example",
+      ARGO_SHARD_PEER_TOKENS: "k=edge-token",
+      SCREEN_PROXY_SECRET: "shared-secret",
+    };
+    const fetchFn = vi.fn(async () =>
+      Response.json({ json: { ok: true } }),
+    ) as unknown as typeof fetch;
+    await delegateForeignComputerOp(
+      "files",
+      { botId: "b" },
+      "k",
+      { headers: headers() },
+      { env: peerEnv, fetchFn },
+    );
+    const sent = new Headers(vi.mocked(fetchFn).mock.calls[0]![1]?.headers);
+    expect(sent.get("authorization")).toBe("Bearer edge-token");
+    expect(sent.get("x-argo-peer-authorization")).toBe("Bearer <redacted>");
+    expect(sent.get("x-argo-peer-secret")).toMatch(/^[0-9a-f]{64}$/);
+    expect(sent.get("cookie")).toBe("a=b");
+  });
+});

@@ -266,6 +266,14 @@ export function screenPolicyPath(requestedPath: string, interactive: boolean) {
 function remoteTargetPath(target: URL, requestedPath: string) {
   const requested = new URL(requestedPath, "https://screen.invalid");
   const path = requested.pathname || target.pathname || "/";
+  // A screen hosted on another shard seals a target that is itself a
+  // capability path on that shard's web proxy. Suffix requests (the socket,
+  // page assets) must stay under the inner capability, not replace it.
+  if (target.pathname.startsWith("/novnc/session/")) {
+    if (path === target.pathname) return `${path}${target.search}`;
+    if (path.startsWith(`${target.pathname}/`)) return `${path}${requested.search}`;
+    return `${target.pathname}${path}${requested.search}`;
+  }
   if (path === "/websockify" && target.searchParams.has("path")) {
     const socket = new URL(target.searchParams.get("path")!, target);
     return `${socket.pathname}${socket.search}`;

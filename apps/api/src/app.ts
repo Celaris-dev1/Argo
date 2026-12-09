@@ -179,6 +179,7 @@ import {
 import { createMessagingReceipts } from "./messaging-receipts.js";
 import { mountMessagingWebhookRoutes } from "./messaging-webhook.js";
 import { monitoringRoutes } from "./monitoring.js";
+import { peerForwardedHeaders } from "./peer-auth.js";
 import { pluginSubmissionRoutes } from "./plugin-submissions.js";
 import { readPublishedSiteFile, SITE_HEADERS } from "./published-sites.js";
 import { sendReferralEmails, startReferralEmails } from "./referral-email.js";
@@ -296,6 +297,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     ? { prisma: prismaOverride, pool: undefined }
     : createDb(env.databaseUrl, {
         poolMax: parsePositiveInteger(process.env.DB_POOL_MAX, 4),
+        poolIdleTimeoutMs: parsePositiveInteger(process.env.DB_POOL_IDLE_TIMEOUT_MS, 0),
         applicationName: "argo-api",
         keyProvider: contentKeyProviderFromEnv(),
         encryptContent: env.contentEncryption,
@@ -318,6 +320,9 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       ? new PostgresRealtimeFanout({
           connectionString: env.realtimeDatabaseUrl,
           publisher: created.pool,
+          // Shard peer APIs only publish; listening would hold a connection
+          // the pool diet cannot spare (same switch the worker uses).
+          listen: process.env.ARGO_REALTIME_LISTEN !== "false",
         })
       : new InMemoryRealtimeFanout());
   const secrets = createSecretStore(env.encryptionKey, process.env, realtime);
@@ -974,11 +979,15 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     prisma,
   });
   const requestSession = async (request: Request) => {
+    // A delegated shard operation must prove the peer secret before its
+    // relocated caller Authorization is trusted; see peerForwardedHeaders.
+    const headers = peerForwardedHeaders(request.headers);
+    if (!headers) return null;
     // The bearer plugin turns a signed `Authorization: Bearer` into the session cookie.
-    const session = await auth.api.getSession({ headers: request.headers });
+    const session = await auth.api.getSession({ headers });
     if (!session?.user) return null;
     const actor = await actorFromMembership(
-      requireMembership(prisma, session.user.id, request.headers.get("x-argo-space-id")),
+      requireMembership(prisma, session.user.id, headers.get("x-argo-space-id")),
     );
     return actor && { actor, sessionId: session.session.id };
   };
