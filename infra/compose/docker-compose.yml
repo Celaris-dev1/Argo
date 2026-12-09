@@ -12,8 +12,6 @@ x-app-environment: &app-environment
   DB_KEY_POOL_MAX:
   ARGO_SHARD:
   ARGO_SHARDS:
-  ARGO_GRAPHILE_SINGLE_RUNNER:
-  ARGO_REALTIME_LISTEN:
   ARGO_API_RUN_EXECUTION:
   ARGO_SHARD_PEER_URLS:
   ARGO_MESSAGING_OWNER:
@@ -35,6 +33,7 @@ x-app-environment: &app-environment
   OBJECT_STORAGE_SECRET_ACCESS_KEY:
   OBJECT_STORAGE_PREFIX:
   OBJECT_STORAGE_PATH_STYLE:
+  OBJECT_STORAGE_SHARDS:
   WAKEUP_DRIVER: graphile
   AGENT_RUNTIME: pi
   API_URL:
@@ -490,6 +489,8 @@ services:
     environment:
       <<: *app-environment
       GRAPHILE_WORKER_CONCURRENCY:
+      ARGO_GRAPHILE_SINGLE_RUNNER:
+      ARGO_REALTIME_LISTEN:
       # Links a bot hands out, such as a published site, start with this origin.
       WEB_ORIGIN:
     volumes:
