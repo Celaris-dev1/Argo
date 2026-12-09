@@ -5,8 +5,26 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   shouldSkipPortableWorkspaceFile,
+  UNLIMITED_WORKSPACE_SAVE_LIMITS,
+  WORKSPACE_SAVE_LIMITS,
   workspaceSaveFindExpression,
+  workspaceSaveLimitsForUser,
 } from "./workspace-save-policy.js";
+
+describe("workspace save limits", () => {
+  it("raises the limits only for exempt user ids", () => {
+    const env = { ARGO_UNLIMITED_STORAGE_USER_IDS: " user-1 ,user-2 " };
+    expect(workspaceSaveLimitsForUser("user-1", env)).toEqual(UNLIMITED_WORKSPACE_SAVE_LIMITS);
+    expect(UNLIMITED_WORKSPACE_SAVE_LIMITS).toEqual({
+      maxBytes: 100 * 1024 ** 3,
+      maxFiles: 2_000_000,
+    });
+    expect(workspaceSaveLimitsForUser("user-3", env)).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(workspaceSaveLimitsForUser(undefined, env)).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(workspaceSaveLimitsForUser(null, env)).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(workspaceSaveLimitsForUser("user-1", {})).toEqual(WORKSPACE_SAVE_LIMITS);
+  });
+});
 
 describe("home save exclusions", () => {
   it.each([

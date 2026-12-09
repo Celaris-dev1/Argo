@@ -20,9 +20,17 @@ import { getLogger } from "@argo/logging";
 import { normalizeWorkspacePath, teamBotWorkspaceDirectory } from "./computer-support.js";
 import { createStagingDirectory, LocalAgentHomeStore } from "./home.js";
 import { isSandboxDamagedError } from "./sandbox-errors.js";
-import { shouldSkipPortableWorkspaceFile, WORKSPACE_SAVE_LIMITS } from "./workspace-save-policy.js";
+import {
+  shouldSkipPortableWorkspaceFile,
+  workspaceSaveLimitsForUser,
+} from "./workspace-save-policy.js";
 
-export { shouldSkipPortableWorkspaceFile, WORKSPACE_SAVE_LIMITS } from "./workspace-save-policy.js";
+export {
+  shouldSkipPortableWorkspaceFile,
+  UNLIMITED_WORKSPACE_SAVE_LIMITS,
+  WORKSPACE_SAVE_LIMITS,
+  workspaceSaveLimitsForUser,
+} from "./workspace-save-policy.js";
 
 export const PORTABLE_TRANSFER_BATCH_BYTES = 8 * 1024 * 1024;
 
@@ -320,7 +328,7 @@ export async function checkpointComputerWorkspace(
     /** Called once the export has finished, just before the files are stored. */
     onExported?: () => void;
   },
-  saveLimits: WorkspaceExportLimits = WORKSPACE_SAVE_LIMITS,
+  saveLimits?: WorkspaceExportLimits,
 ): Promise<string | undefined> {
   // A machine whose restore never finished holds only part of the home: save nothing from it,
   // nor while a start that may still replace or restore it is under way. Every later start moves
@@ -345,7 +353,19 @@ export async function checkpointComputerWorkspace(
       ? await home.createStaging()
       : await createStagingDirectory();
   try {
-    const limits = await withinFreeDisk(saveLimits, staging.path);
+    const resolvedSaveLimits =
+      saveLimits ??
+      workspaceSaveLimitsForUser(
+        record
+          ? (
+              await record.prisma.computer.findFirst({
+                where: { id: record.computer.id },
+                select: { userId: true },
+              })
+            )?.userId
+          : undefined,
+      );
+    const limits = await withinFreeDisk(resolvedSaveLimits, staging.path);
     const copied = { bytes: 0, files: 0, unchecked: 0 };
     // Other saves share the volume, so free space is checked again as the disk use grows.
     const use = async (diskBytes: number) => {

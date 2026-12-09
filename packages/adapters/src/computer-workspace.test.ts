@@ -79,6 +79,41 @@ describe("provider-neutral computer workspace", () => {
     expect(WORKSPACE_SAVE_LIMITS).toEqual({ maxBytes: 5 * 1024 ** 3, maxFiles: 1_000_000 });
   });
 
+  it("exports with raised limits for an exempt computer owner", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "argo-workspace-store-"));
+    roots.push(root);
+    const home = new LocalAgentHomeStore(root);
+    const provider = new FakeSandboxProvider();
+    const computer = await provider.provision({ botId: "bot-1", homePath: "/ignored" }, context);
+    await provider.writeFile(computer, { path: "a.txt", content: Buffer.from("a") }, context);
+    const exportWorkspace = vi.spyOn(provider, "exportWorkspace");
+    const previous = process.env.ARGO_UNLIMITED_STORAGE_USER_IDS;
+    process.env.ARGO_UNLIMITED_STORAGE_USER_IDS = "user-9";
+    try {
+      await checkpointComputerWorkspace(home, provider, "bot-1", computer, context, {
+        prisma: {
+          botDeletion: { findMany: async () => [] },
+          computer: {
+            findFirst: async ({ select }: { select: Record<string, boolean> }) =>
+              select.userId
+                ? { userId: "user-9" }
+                : { state: "running", restorePending: false, screenGeneration: 0 },
+          },
+        } as never,
+        computer: { id: "computer-1", scope: "dedicated", spaceId: "workspace" },
+      });
+    } finally {
+      if (previous === undefined) delete process.env.ARGO_UNLIMITED_STORAGE_USER_IDS;
+      else process.env.ARGO_UNLIMITED_STORAGE_USER_IDS = previous;
+    }
+    // Free-disk lowering may trim maxBytes, but the file cap shows the raised limits.
+    expect(exportWorkspace).toHaveBeenCalledWith(
+      computer,
+      context,
+      expect.objectContaining({ maxFiles: 2_000_000 }),
+    );
+  });
+
   it("skips dependencies and caches before counting a remote export", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "argo-workspace-store-"));
     roots.push(root);

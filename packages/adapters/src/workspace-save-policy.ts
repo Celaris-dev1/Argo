@@ -7,6 +7,25 @@ export const WORKSPACE_SAVE_LIMITS: WorkspaceExportLimits = {
   maxFiles: 1_000_000,
 };
 
+/** Save bounds for exempt users; archive read bounds and physical disk still apply. */
+export const UNLIMITED_WORKSPACE_SAVE_LIMITS: WorkspaceExportLimits = {
+  maxBytes: 100 * 1024 ** 3,
+  maxFiles: 2_000_000,
+};
+
+/** The save limits for a user, raised for ids in `ARGO_UNLIMITED_STORAGE_USER_IDS`. */
+export function workspaceSaveLimitsForUser(
+  userId: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): WorkspaceExportLimits {
+  if (!userId) return WORKSPACE_SAVE_LIMITS;
+  const exempt = (env.ARGO_UNLIMITED_STORAGE_USER_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return exempt.includes(userId) ? UNLIMITED_WORKSPACE_SAVE_LIMITS : WORKSPACE_SAVE_LIMITS;
+}
+
 const browserDirectories = [
   "Cache",
   "Code Cache",

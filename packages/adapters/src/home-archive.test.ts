@@ -128,6 +128,22 @@ describe("home archive", () => {
     await expect(collect(packHome(source))).rejects.toEqual(new WorkspaceTooLargeError("bytes"));
   });
 
+  it("caps packing at the passed save limits", async () => {
+    const source = await tempDir();
+    await writeFile(path.join(source, "a"), "123456");
+    await writeFile(path.join(source, "b"), "1");
+    const archiveLimits = { maxBytes: 100, maxEntries: 10 };
+    await expect(
+      collect(packHome(source, archiveLimits, { maxBytes: 5, maxFiles: 10 })),
+    ).rejects.toEqual(new WorkspaceTooLargeError("bytes"));
+    await expect(
+      collect(packHome(source, archiveLimits, { maxBytes: 100, maxFiles: 1 })),
+    ).rejects.toEqual(new WorkspaceTooLargeError("files"));
+    await expect(
+      collect(packHome(source, archiveLimits, { maxBytes: 100, maxFiles: 2 })),
+    ).resolves.toBeInstanceOf(Buffer);
+  });
+
   it("ignores excluded entries in older archives when restoring", async () => {
     const dest = await tempDir();
     await unpackHome(

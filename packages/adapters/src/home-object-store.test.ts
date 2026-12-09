@@ -33,6 +33,7 @@ afterEach(async () => {
 interface ComputerRow {
   id: string;
   spaceId: string;
+  userId: string;
   homeKey: string;
   homeStorageId: string | null;
   homeStorageKey: string | null;
@@ -112,6 +113,7 @@ async function setup(homeKeys = ["bot-1"]) {
   const rows: ComputerRow[] = homeKeys.map((homeKey, index) => ({
     id: `computer-${index + 1}`,
     spaceId: "space-1",
+    userId: "user-1",
     homeKey,
     homeStorageId: null,
     homeStorageKey: null,
@@ -150,6 +152,12 @@ async function exported(store: LocalAgentHomeStore, homeKey: string) {
 }
 
 describe("ObjectAgentHomeStore", () => {
+  it("resolves the owning user of a home for per-user save limits", async () => {
+    const { records } = await setup();
+    await expect(records.ownerId("bot-1")).resolves.toBe("user-1");
+    await expect(records.ownerId("missing")).resolves.toBeUndefined();
+  });
+
   it("stores each revision as one encrypted object under an opaque key", async () => {
     const { store, storage, rows } = await setup(["bot-named-ada"]);
     const revision = await store.commit(
