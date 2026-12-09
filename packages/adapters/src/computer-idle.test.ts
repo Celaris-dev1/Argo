@@ -86,6 +86,36 @@ describe("sandbox idle", () => {
     expect(harness.computer.state).toBe("running");
   });
 
+  it("assigns a stored legacy computer a shard when idle sleep suspends it", async () => {
+    vi.stubEnv("ARGO_SHARD", "i");
+    vi.stubEnv("ARGO_SHARDS", "i,k,n,p");
+    const harness = idleHarness({ homeStorageRevision: "stored-rev" });
+    await sleepComputerIfIdle(harness.deps, harness.computer.id);
+    expect(harness.computer.state).toBe("suspended");
+    expect(["i", "k", "n", "p"]).toContain(harness.computer.shard);
+    expect(harness.computer.hostEpoch).toBe(1);
+  });
+
+  it("keeps a legacy computer on the default shard when its home is not stored", async () => {
+    vi.stubEnv("ARGO_SHARD", "i");
+    vi.stubEnv("ARGO_SHARDS", "i,k,n,p");
+    const harness = idleHarness({ homeStorageRevision: null });
+    await sleepComputerIfIdle(harness.deps, harness.computer.id);
+    expect(harness.computer.state).toBe("suspended");
+    expect(harness.computer.shard).toBeNull();
+    expect(harness.computer.hostEpoch).toBe(0);
+  });
+
+  it("leaves an already-sharded computer on its shard when it sleeps", async () => {
+    vi.stubEnv("ARGO_SHARD", "k");
+    vi.stubEnv("ARGO_SHARDS", "i,k,n,p");
+    const harness = idleHarness({ shard: "k", homeStorageRevision: "stored-rev" });
+    await sleepComputerIfIdle(harness.deps, harness.computer.id);
+    expect(harness.computer.state).toBe("suspended");
+    expect(harness.computer.shard).toBe("k");
+    expect(harness.computer.hostEpoch).toBe(0);
+  });
+
   it("evicts docker homes only on sharded stacks or when opted in", () => {
     expect(dockerHomeEvictionEnabled({})).toBe(false);
     expect(dockerHomeEvictionEnabled({ ARGO_SHARD: "k" })).toBe(true);
@@ -1746,6 +1776,8 @@ function idleHarness(
     runSinceSave?: boolean;
     takeoverSinceSave?: boolean;
     runningAtProvider?: boolean;
+    shard?: string | null;
+    homeStorageRevision?: string | null;
     /** Hours an own-key organization's computers ran this month; unset leaves billing off. */
     computerHours?: number;
   } = {},
@@ -1767,6 +1799,11 @@ function idleHarness(
     executionBotId: null,
     runningSince: options.runningSince ?? null,
     homeRevisionAt: options.homeRevisionAt ?? null,
+    shard: options.shard ?? null,
+    hostEpoch: 0,
+    homeStorageRevision: options.homeStorageRevision ?? null,
+    maintenanceId: null,
+    executionRunId: null,
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   };
   const notices = new Map<string, { id: string }>();
@@ -1801,7 +1838,15 @@ function idleHarness(
       updateMany: vi.fn(async (args) => {
         if (args.where.updatedAt && args.where.updatedAt.getTime() !== computer.updatedAt.getTime())
           return { count: 0 };
-        Object.assign(computer, args.data);
+        if (args.where.shard !== undefined && args.where.shard !== computer.shard)
+          return { count: 0 };
+        if (args.where.state !== undefined && args.where.state !== computer.state)
+          return { count: 0 };
+        if (args.where.homeStorageRevision?.not === null && !computer.homeStorageRevision)
+          return { count: 0 };
+        const { hostEpoch, ...data } = args.data;
+        Object.assign(computer, data);
+        if (hostEpoch?.increment) computer.hostEpoch += hostEpoch.increment;
         return { count: 1 };
       }),
     },

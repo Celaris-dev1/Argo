@@ -78,6 +78,63 @@ export function assignShard(scopeKey: string, config: ShardConfig | undefined): 
 }
 
 /**
+ * Deterministic assignment for a legacy computer leaving the default shard on
+ * sleep. The default shard keeps a small share (weight 10 against 30 for
+ * every other shard) because the legacy tail already lives there; the rest
+ * spreads evenly over the other shards.
+ */
+export function assignSleepShard(
+  scopeKey: string,
+  config: ShardConfig | undefined,
+): string | undefined {
+  if (!config || config.shards.length < 2) return undefined;
+  let hash = 0;
+  for (let i = 0; i < scopeKey.length; i++) hash = (hash * 31 + scopeKey.charCodeAt(i)) >>> 0;
+  const weights = config.shards.map((_, index) => (index === 0 ? 10 : 30));
+  let pick = hash % weights.reduce((sum, weight) => sum + weight, 0);
+  for (let i = 0; i < config.shards.length; i++) {
+    pick -= weights[i]!;
+    if (pick < 0) return config.shards[i];
+  }
+  return config.shards[config.shards.length - 1];
+}
+
+/**
+ * Give a legacy (null-shard) computer its shard once idle sleep has
+ * checkpointed and suspended it, so its next wake can land on any shard
+ * instead of piling back onto the default host. Only a computer whose home
+ * is stored in shared object storage (`homeStorageRevision` set) may move:
+ * a home that exists only on the default host's disk would start empty
+ * elsewhere. Already-sharded computers are left alone. The claim CASes on
+ * the suspended state, null shard, host epoch, no maintenance, and no live
+ * execution lease, and bumps the epoch like a takeover, so a racing wake or
+ * reassignment wins and this becomes a no-op. Returns the assigned shard.
+ */
+export async function assignShardOnSleep(
+  prisma: Pick<PrismaClient, "computer">,
+  computer: { id: string; shard: string | null; hostEpoch: number },
+  config: ShardConfig | undefined = resolveShardConfig(),
+): Promise<string | undefined> {
+  if (computer.shard) return undefined;
+  const target = assignSleepShard(computer.id, config);
+  if (!target) return undefined;
+  const claimed = await prisma.computer.updateMany({
+    where: {
+      id: computer.id,
+      state: "suspended",
+      shard: null,
+      hostEpoch: computer.hostEpoch,
+      maintenanceId: null,
+      executionRunId: null,
+      homeStorageRevision: { not: null },
+      executionLeases: { none: { expiresAt: { gt: new Date() } } },
+    },
+    data: { shard: target, hostEpoch: { increment: 1 } },
+  });
+  return claimed.count === 1 ? target : undefined;
+}
+
+/**
  * Exactly one stack runs inbound messaging (Telegram long-poll, messaging
  * webhooks/team-chat bridges, bot inbox) and drains the messaging outbox:
  * the default (first) shard, or the single host when ARGO_SHARD is unset.
