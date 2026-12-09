@@ -12,7 +12,6 @@ x-app-environment: &app-environment
   DB_KEY_POOL_MAX:
   ARGO_SHARD:
   ARGO_SHARDS:
-  ARGO_API_RUN_EXECUTION:
   ARGO_SHARD_PEER_URLS:
   ARGO_MESSAGING_OWNER:
   ARGO_EVICT_DOCKER_HOME:
@@ -394,6 +393,7 @@ services:
     environment:
       <<: *app-environment
       # Sign-in, sessions, billing and inbound webhooks: API only.
+      ARGO_API_RUN_EXECUTION:
       API_HOST: "0.0.0.0"
       API_PORT:
       BETTER_AUTH_SECRET:
