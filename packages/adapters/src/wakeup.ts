@@ -293,7 +293,9 @@ export class GraphileJobWorkerHost implements JobWorkerHost {
       // Graphile kills the process by re-raising SIGTERM once its own jobs stop, before the
       // host's shutdown has handed back the runs it executes outside Graphile.
       noHandleSignals: true,
-      forbiddenFlags: forbiddenShardFlags(resolveShardConfig()),
+      ...(forbiddenShardFlags(resolveShardConfig()).length
+        ? { forbiddenFlags: forbiddenShardFlags(resolveShardConfig()) }
+        : {}),
       taskList,
       ...(this.options.localQueueSize
         ? { preset: { worker: { localQueue: { size: this.options.localQueueSize } } } }
