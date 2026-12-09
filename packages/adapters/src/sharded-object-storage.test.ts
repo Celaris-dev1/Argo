@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { MemoryObjectStorage, objectStorageConformance } from "./object-storage.test-support.js";
-import {
-  ShardedObjectStorage,
-  shardedObjectStorageFromEnv,
-} from "./sharded-object-storage.js";
+import { ShardedObjectStorage, shardedObjectStorageFromEnv } from "./sharded-object-storage.js";
 
 describe("ShardedObjectStorage", () => {
-  objectStorageConformance(async () =>
-    new ShardedObjectStorage([new MemoryObjectStorage(), new MemoryObjectStorage()]),
+  objectStorageConformance(
+    async () => new ShardedObjectStorage([new MemoryObjectStorage(), new MemoryObjectStorage()]),
   );
 
   it("keeps every revision of one home on one shard", async () => {
-    const shards = [new MemoryObjectStorage(), new MemoryObjectStorage(), new MemoryObjectStorage()];
+    const shards = [
+      new MemoryObjectStorage(),
+      new MemoryObjectStorage(),
+      new MemoryObjectStorage(),
+    ];
     const storage = new ShardedObjectStorage(shards);
     const body = async function* () {
       yield Buffer.from("x");
@@ -24,7 +25,11 @@ describe("ShardedObjectStorage", () => {
   });
 
   it("spreads different homes across shards", async () => {
-    const shards = [new MemoryObjectStorage(), new MemoryObjectStorage(), new MemoryObjectStorage()];
+    const shards = [
+      new MemoryObjectStorage(),
+      new MemoryObjectStorage(),
+      new MemoryObjectStorage(),
+    ];
     const storage = new ShardedObjectStorage(shards);
     const body = async function* () {
       yield Buffer.from("x");
