@@ -14,11 +14,6 @@ x-app-environment: &app-environment
   ARGO_SHARD:
   ARGO_SHARDS:
   ARGO_SHARD_PEER_URLS:
-  ARGO_SHARD_PEER_TOKENS:
-  ARGO_SHARD_PEER_SECRET:
-  ARGO_PEER_WEB_URL:
-  ARGO_PEER_WEB_TOKEN:
-  DB_POOL_IDLE_TIMEOUT_MS:
   ARGO_MESSAGING_OWNER:
   ARGO_EVICT_DOCKER_HOME:
   ARGO_UNLIMITED_STORAGE_USER_IDS:
@@ -402,6 +397,11 @@ services:
       <<: *app-environment
       # Sign-in, sessions, billing and inbound webhooks: API only.
       ARGO_API_RUN_EXECUTION:
+      ARGO_SHARD_PEER_TOKENS:
+      ARGO_SHARD_PEER_SECRET:
+      ARGO_PEER_WEB_URL:
+      ARGO_PEER_WEB_TOKEN:
+      DB_POOL_IDLE_TIMEOUT_MS:
       API_HOST: "0.0.0.0"
       API_PORT:
       BETTER_AUTH_SECRET:

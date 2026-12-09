@@ -38,8 +38,6 @@ import {
   scheduleComputerControlExpiry,
   scheduleComputerSleep,
   screenLeaseIdForRun,
-  shardPeerSecret,
-  shardPeerToken,
   shardPeerUrl,
   sleepDeferReason,
   takeoverLeaseMs,
@@ -71,6 +69,7 @@ import {
   resolveBusyBotName,
   toComputerStatus,
 } from "../computer-status.js";
+import { shardPeerSecret, shardPeerToken } from "../peer-auth.js";
 import type { RouterDeps } from "../router.js";
 import type { RouterContext } from "./context.js";
 import { computerContext, isRecordNotFound } from "./shared.js";

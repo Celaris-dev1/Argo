@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { peerForwardedHeaders } from "./peer-auth.js";
+import { peerForwardedHeaders, shardPeerSecret } from "./peer-auth.js";
 
-const env = { SCREEN_PROXY_SECRET: "shared-secret" };
+const env = { ARGO_SHARD_PEER_SECRET: "peer-secret" };
 
 describe("peer forwarded headers", () => {
   it("passes ordinary requests through unchanged", () => {
@@ -20,8 +20,7 @@ describe("peer forwarded headers", () => {
     expect(peerForwardedHeaders(forged, {})).toBeNull();
   });
 
-  it("restores caller authorization only with the peer secret", async () => {
-    const { shardPeerSecret } = await import("@argo/adapters");
+  it("restores caller authorization only with the peer secret", () => {
     const headers = new Headers({
       "x-argo-shard-forwarded": "i",
       "x-argo-peer-secret": shardPeerSecret(env)!,

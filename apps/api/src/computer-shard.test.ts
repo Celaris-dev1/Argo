@@ -77,7 +77,7 @@ describe("peer edge token delegation", () => {
       ARGO_SHARDS: "i,k,n,p",
       ARGO_SHARD_PEER_URLS: "k=https://peer.example",
       ARGO_SHARD_PEER_TOKENS: "k=edge-token",
-      SCREEN_PROXY_SECRET: "shared-secret",
+      ARGO_SHARD_PEER_SECRET: "peer-secret",
     };
     const fetchFn = vi.fn(async () =>
       Response.json({ json: { ok: true } }),
@@ -91,8 +91,8 @@ describe("peer edge token delegation", () => {
     );
     const sent = new Headers(vi.mocked(fetchFn).mock.calls[0]![1]?.headers);
     expect(sent.get("authorization")).toBe("Bearer edge-token");
-    expect(sent.get("x-argo-peer-authorization")).toBe("Bearer <redacted>");
-    expect(sent.get("x-argo-peer-secret")).toMatch(/^[0-9a-f]{64}$/);
+    expect(sent.get("x-argo-peer-authorization")).toBe(headers().get("authorization"));
+    expect(sent.get("x-argo-peer-secret")).toBe("peer-secret");
     expect(sent.get("cookie")).toBe("a=b");
   });
 });
