@@ -29,6 +29,7 @@ import {
   unpackHome,
 } from "./home-archive.js";
 import { objectStorageConfigFromEnv, S3ObjectStorage } from "./s3-object-storage.js";
+import { shardedObjectStorageFromEnv } from "./sharded-object-storage.js";
 
 const HOMES_PREFIX = "homes/";
 const SWEEP_INTERVAL_MS = 60 * 60_000;
@@ -651,13 +652,14 @@ export function createAgentHomeStore(
   prisma: PrismaClient,
   env: NodeJS.ProcessEnv = process.env,
 ): LocalAgentHomeStore {
-  const config = objectStorageConfigFromEnv(env);
-  if (!config) return new LocalAgentHomeStore(dataDir);
+  const sharded = shardedObjectStorageFromEnv(env);
+  const config = sharded ? undefined : objectStorageConfigFromEnv(env);
+  if (!sharded && !config) return new LocalAgentHomeStore(dataDir);
   const ring = contentEncryptionOf(prisma)?.ring;
   if (!ring) throw new Error("Storing homes in object storage needs content encryption keys");
   return new ObjectAgentHomeStore(
     dataDir,
-    new S3ObjectStorage(config),
+    sharded ?? new S3ObjectStorage(config as NonNullable<typeof config>),
     new PrismaAgentHomeRecords(prisma, ring),
   );
 }
