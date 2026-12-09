@@ -52,6 +52,7 @@ import {
   isSandboxGoneError,
   isSandboxUnsafeStopError,
 } from "./sandbox-errors.js";
+import { ownsComputerShard, resolveShardConfig } from "./shard.js";
 
 type ComputerUpdateProgress = (
   stage: Exclude<ComputerUpdate["stage"], "preparing">,
@@ -182,6 +183,9 @@ export async function provisionComputer(
   const started = performance.now();
   const log = getLogger().child({ "computer.id": computerId, "run.id": context.runId });
   let existing = await deps.prisma.computer.findUniqueOrThrow({ where: { id: computerId } });
+  // Takeover fence: a computer reassigned to another shard (hostEpoch bumped)
+  // must never be re-activated by this host's supervisor.
+  if (!ownsComputerShard(existing.shard, resolveShardConfig())) throw new ComputerBusyError();
   if (existing.state === "quarantined")
     throw new Error("Computer requires recovery after an unconfirmed stop");
   if (existing.maintenanceId && existing.maintenanceId !== context.operationId)
@@ -213,6 +217,8 @@ export async function provisionComputer(
           state: "running",
           providerRef: existing.providerRef,
           kind: existing.kind,
+          shard: existing.shard,
+          hostEpoch: existing.hostEpoch,
           screenGeneration: existing.screenGeneration,
           maintenanceId: existing.maintenanceId ?? null,
           ...(context.botId ? { bots: { some: { id: context.botId, archivedAt: null } } } : {}),
@@ -354,6 +360,8 @@ export async function provisionComputer(
     where: {
       id: computerId,
       ...claimWhere,
+      shard: existing.shard,
+      hostEpoch: existing.hostEpoch,
       // A start this one reclaims from may have marked its new machine since it was read.
       restorePending: existing.restorePending,
       maintenanceId: existing.maintenanceId ?? null,
@@ -502,6 +510,8 @@ export async function provisionComputer(
         state: "booting",
         updatedAt: claimStamp,
         ...previousRef,
+        shard: existing.shard,
+        hostEpoch: existing.hostEpoch,
         maintenanceId: existing.maintenanceId ?? null,
         ...(context.botId ? { bots: { some: { id: context.botId, archivedAt: null } } } : {}),
       },

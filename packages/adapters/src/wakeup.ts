@@ -103,7 +103,12 @@ export class GraphileJobPublisher implements JobPublisher {
 
   private async shardFlag(job: BackgroundJob): Promise<string | undefined> {
     const config = resolveShardConfig();
-    if (!config || !this.prisma) return undefined;
+    if (!config) return undefined;
+    // Only the messaging owner (default shard) holds the messaging surface, so
+    // outbox drains and credential cleanup always land there, whatever shard
+    // the run that produced them ran on.
+    if (job.name.startsWith("messaging.")) return `shard:${config.shards[0]}`;
+    if (!this.prisma) return undefined;
     const payload = job.payload as { computerId?: unknown; runId?: unknown };
     let shard: string | null | undefined;
     if (typeof payload.computerId === "string") {

@@ -224,9 +224,15 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
   /**
    * Removes this host's copy of a remote computer's home once the bucket holds it and no export
    * here is reading it; it is downloaded again when next needed. A home never stored keeps its
-   * only copy. Never call it for a Docker computer, which works directly in the copy.
+   * only copy. A Docker computer works directly in the copy, so it may only be evicted through
+   * the checkpoint-then-evict idle path, whose `guard` re-checks under this same write lock
+   * (which hydration also takes) that the computer is still stopped at the checkpointed
+   * revision; a boot that claimed the row in the meantime keeps its home.
    */
-  async evictCache(botId: string, { idleBefore }: { idleBefore?: number } = {}): Promise<boolean> {
+  async evictCache(
+    botId: string,
+    { idleBefore, guard }: { idleBefore?: number; guard?: () => Promise<boolean> } = {},
+  ): Promise<boolean> {
     return this.withBotWrite(botId, async () => {
       if (this.readers.has(botId)) return false;
       if (idleBefore !== undefined) {
@@ -234,13 +240,17 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
         const used = await this.revisionUsedAt(botId);
         if (used === undefined || used > idleBefore) return false;
       }
+      if (guard && !(await guard())) return false;
       if (!(await this.records.load(botId))?.revision) return false;
       await this.removeCopy(botId);
       return true;
     });
   }
 
-  /** Evicts cached copies of remote computers' homes that nothing read in the last hour. */
+  /**
+   * Evicts cached copies of remote computers' homes that nothing read in the last hour.
+   * Docker homes are skipped here: only idle sleep may evict them, after checkpointing.
+   */
   async evictIdleCaches(now = Date.now()): Promise<number> {
     const homes = await this.localHomes();
     const kinds = await this.records.kinds(homes);

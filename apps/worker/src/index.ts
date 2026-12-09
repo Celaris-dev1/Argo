@@ -45,6 +45,7 @@ import {
   InstalledConnectorProvider,
   installedMessaging,
   isComposioEnabled,
+  isMessagingOwner,
   isMessagingSurfaceEnabled,
   isPipedreamEnabled,
   McpConnector,
@@ -194,16 +195,24 @@ async function main() {
     ? new PipedreamConnector(pipedreamConfig)
     : undefined;
   // Never poll inbound here: Telegram allows a single getUpdates consumer,
-  // and that is the API process, which owns the inbound sink.
+  // and that is the API process, which owns the inbound sink. Only the
+  // messaging owner's worker holds the outbound surface too; messaging jobs
+  // are flagged to that shard, other workers just run their own computers.
+  const messagingOwner = isMessagingOwner();
   const messagingPlatforms = messagingPlatformsFromEnv(messagingEnvFromProcess(process.env)).filter(
     (platform) => platform.provider !== "slack" || !process.env.SLACK_CLIENT_ID,
   );
-  const legacyMessaging = isMessagingSurfaceEnabled(messagingPlatforms, {
+  const legacyMessagingEnabled = isMessagingSurfaceEnabled(messagingPlatforms, {
     deploymentModelConfigured,
     openSignup: process.env.MESSAGING_OPEN_SIGNUP === "true",
-  })
-    ? new ChatSdkMessagingSurface(messagingPlatforms)
-    : undefined;
+  });
+  const messagingConfigured =
+    legacyMessagingEnabled ||
+    Boolean(process.env.SLACK_CLIENT_ID && process.env.SLACK_CLIENT_SECRET);
+  const legacyMessaging =
+    messagingOwner && legacyMessagingEnabled
+      ? new ChatSdkMessagingSurface(messagingPlatforms)
+      : undefined;
   const integrationSettings = new IntegrationProviderSettings(
     prisma,
     secrets,
@@ -231,18 +240,20 @@ async function main() {
   const jobs: JobPublisher =
     inMemoryJobs ??
     new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs, realtime);
-  const { messaging } = installedMessaging(
-    prisma,
-    secrets,
-    {
-      slackClientId: process.env.SLACK_CLIENT_ID,
-      slackClientSecret: process.env.SLACK_CLIENT_SECRET,
-      slackSigningSecret: process.env.SLACK_SIGNING_SECRET,
-      apiUrl: process.env.API_URL,
-    },
-    legacyMessaging,
-    jobs,
-  );
+  const { messaging } = messagingOwner
+    ? installedMessaging(
+        prisma,
+        secrets,
+        {
+          slackClientId: process.env.SLACK_CLIENT_ID,
+          slackClientSecret: process.env.SLACK_CLIENT_SECRET,
+          slackSigningSecret: process.env.SLACK_SIGNING_SECRET,
+          apiUrl: process.env.API_URL,
+        },
+        legacyMessaging,
+        jobs,
+      )
+    : { messaging: undefined };
   const ticketChanges = createTicketChangeNotifier({
     boardEvents,
     jobs,
@@ -309,7 +320,7 @@ async function main() {
     onTicketChange: ticketChanges,
     ticketBoardEnabled,
     ...phoneCallSettings(process.env),
-    messaging: messaging ? createMessagingContextLoader(prisma) : undefined,
+    messaging: messaging || messagingConfigured ? createMessagingContextLoader(prisma) : undefined,
     web: createWebProvider(),
     cloudAgent,
     // Device sockets live in an API process; the worker forwards to whichever one holds it.

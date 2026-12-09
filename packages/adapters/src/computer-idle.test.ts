@@ -25,6 +25,7 @@ import {
   createIdleComputerSweeper,
   DEFAULT_COMPUTER_MAX_ACTIVE_MS,
   DEFAULT_SANDBOX_IDLE_MS,
+  dockerHomeEvictionEnabled,
   sandboxIdleMs,
   scheduleComputerSleep,
   sleepComputerIfIdle,
@@ -74,6 +75,22 @@ describe("sandbox idle", () => {
       expect(harness.prisma.message.create).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("never sleeps a foreign shard's computer", async () => {
+    vi.stubEnv("ARGO_SHARD", "k");
+    vi.stubEnv("ARGO_SHARDS", "i,k");
+    const harness = idleHarness();
+    await sleepComputerIfIdle(harness.deps, harness.computer.id);
+    expect(harness.sandbox.stop).not.toHaveBeenCalled();
+    expect(harness.home.commit).not.toHaveBeenCalled();
+    expect(harness.computer.state).toBe("running");
+  });
+
+  it("evicts docker homes only on sharded stacks or when opted in", () => {
+    expect(dockerHomeEvictionEnabled({})).toBe(false);
+    expect(dockerHomeEvictionEnabled({ ARGO_SHARD: "k" })).toBe(true);
+    expect(dockerHomeEvictionEnabled({ ARGO_EVICT_DOCKER_HOME: "true" })).toBe(true);
+  });
 
   it("defaults to ten minutes when SANDBOX_IDLE_MS is unset", () => {
     expect(computerIdleSleepEnabled()).toBe(true);
