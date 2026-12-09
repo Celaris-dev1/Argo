@@ -111,7 +111,7 @@ describe("GraphileJobPublisher.enqueue", () => {
     const addJob = vi.fn(async () => undefined);
     vi.mocked(makeWorkerUtils).mockResolvedValue({ addJob, release: vi.fn() } as never);
     const findUnique = vi.fn(async () => ({ trigger }));
-    const prisma = { run: { findUnique } } as unknown as Pick<PrismaClient, "run">;
+    const prisma = { run: { findUnique } } as unknown as Pick<PrismaClient, "run" | "computer">;
     const publisher = new GraphileJobPublisher({} as Pool, prisma);
     try {
       await publisher.enqueue({ name: "run.continue", payload: { runId: "fixture-run" } });
