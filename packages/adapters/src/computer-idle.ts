@@ -31,7 +31,7 @@ import { checkpointComputerWorkspace } from "./computer-workspace.js";
 import { HomeSaveConflictError, ObjectAgentHomeStore } from "./home-object-store.js";
 import { sandboxAllowanceUsedUp } from "./sandbox-allowance.js";
 import { isSandboxDamagedError, isSandboxGoneError } from "./sandbox-errors.js";
-import { ownsComputerShard, resolveShardConfig } from "./shard.js";
+import { assignShardOnSleep, ownsComputerShard, resolveShardConfig } from "./shard.js";
 
 export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
 /**
@@ -680,6 +680,9 @@ export async function sleepComputerIfIdle(
   });
   await announceSuspended(deps, computer);
   await evictDockerHomeAfterCheckpoint(deps, computer, damaged ? undefined : checkpointRevision);
+  // Only a checkpoint that actually landed may move a legacy computer off
+  // the default shard; a damaged or unsaved home stays where its disk is.
+  if (!damaged && checkpointRevision) await assignLegacyShardOnSleep(deps, computer);
   if (allowanceUsed)
     await postComputerNote(
       deps,
@@ -737,6 +740,32 @@ async function evictDockerHomeAfterCheckpoint(
 }
 
 /**
+ * Spread legacy computers across shards as they sleep: once the home is
+ * checkpointed to shared storage and the computer is suspended, a null-shard
+ * row gets its shard so the next wake need not land on the default host.
+ * Best effort — a lost claim or a failed write leaves the row legacy and the
+ * next sleep tries again; it must never fail the sleep itself.
+ */
+async function assignLegacyShardOnSleep(
+  deps: { prisma: PrismaClient },
+  computer: NonNullable<Awaited<ReturnType<typeof loadComputer>>>,
+): Promise<void> {
+  try {
+    const shard = await assignShardOnSleep(deps.prisma, computer);
+    if (shard)
+      getLogger().info("computer.shard_assigned_on_sleep", {
+        "computer.id": computer.id,
+        shard,
+      });
+  } catch (error) {
+    getLogger().warn("computer.shard_assign_on_sleep_failed", {
+      "computer.id": computer.id,
+      error,
+    });
+  }
+}
+
+/**
  * A computer its provider already stopped needs no checkpoint when nothing could have changed its
  * files since the last save: the provider keeps its disk, and the next start takes whichever of
  * the two is newer. Starting it only to save it again costs a start, and a start is where a
@@ -780,6 +809,10 @@ async function suspendStoppedComputer(
     reason: "provider_stopped",
   });
   await announceSuspended(deps, computer);
+  // Nothing changed since the last save, so a stored home is current and a
+  // legacy row may take its shard now; the claim still requires a stored
+  // revision, so a local-only home stays on the default shard.
+  await assignLegacyShardOnSleep(deps, computer);
   return true;
 }
 
