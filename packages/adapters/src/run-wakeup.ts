@@ -13,6 +13,7 @@ import { getLogger, runCorrelatedJob } from "@argo/logging";
 import type { Pool } from "pg";
 import { RunExecutionHost } from "./run-execution.js";
 import { findRunRecoveryBlockers } from "./run-recovery.js";
+import { ownsComputerShard, resolveShardConfig, shardRunTopic } from "./shard.js";
 
 const RUN_READY_TOPIC = "runs:ready";
 const INTERACTIVE_QUEUE_WARNING_MS = 30_000;
@@ -33,7 +34,7 @@ export class RunStarter {
 
   constructor(
     private readonly realtime: RealtimeFanout,
-    private readonly options: { signal?: AbortSignal } = {},
+    private readonly options: { signal?: AbortSignal; executeLocally?: boolean } = {},
   ) {}
 
   attach(handlers: BackgroundJobHandlers): void {
@@ -82,8 +83,9 @@ export class RunStarter {
   }
 
   private handOff(runId: string): void {
-    // Without a listening process the durable row waits for recovery.
-    void this.realtime.publish(RUN_READY_TOPIC, runId).catch((error) => {
+    const config = resolveShardConfig();
+    const topic = config ? shardRunTopic(config.shard, config) : RUN_READY_TOPIC;
+    void this.realtime.publish(topic, runId).catch((error) => {
       getLogger().error("run handoff notification", error);
     });
   }
@@ -94,6 +96,10 @@ export class RunStarter {
       return;
     }
     const handlers = this.handlers;
+    if (local && this.options.executeLocally === false) {
+      this.handOff(runId);
+      return;
+    }
     if (!handlers || !this.accepting) {
       if (local) this.handOff(runId);
       return;
@@ -139,6 +145,7 @@ export class RunJobPublisher implements JobPublisher {
     private readonly prisma: PrismaClient,
     private readonly background: JobPublisher,
     private readonly starter: RunStarter,
+    private readonly realtime?: RealtimeFanout,
   ) {}
 
   async enqueue(job: BackgroundJob): Promise<void> {
@@ -151,6 +158,20 @@ export class RunJobPublisher implements JobPublisher {
       },
       data: { wakeAt: job.availableAt ?? new Date() },
     });
+    const config = resolveShardConfig();
+    if (config && this.realtime) {
+      const run = await this.prisma.run.findUnique({
+        where: { id: job.payload.runId },
+        select: { bot: { select: { computer: { select: { shard: true } } } } },
+      });
+      const owner = run?.bot.computer?.shard;
+      if (!ownsComputerShard(owner, config)) {
+        await this.realtime
+          .publish(shardRunTopic(owner, config), job.payload.runId)
+          .catch(() => undefined);
+        return;
+      }
+    }
     this.starter.start(job.payload.runId, job.availableAt);
   }
 
@@ -207,8 +228,10 @@ export class RunWorkerHost implements JobWorkerHost {
     this.eventLoopDelay.enable();
     try {
       // A release before handoffs carried a run id notifies with an empty payload.
-      this.unsubscribe = await this.realtime.subscribe(RUN_READY_TOPIC, (runId) =>
-        runId ? this.starter.take(runId) : this.wake(),
+      const config = resolveShardConfig();
+      this.unsubscribe = await this.realtime.subscribe(
+        config ? shardRunTopic(config.shard, config) : RUN_READY_TOPIC,
+        (runId) => (runId ? this.starter.take(runId) : this.wake()),
       );
     } catch (error) {
       this.stopping = true;
@@ -346,8 +369,23 @@ export class RunWorkerHost implements JobWorkerHost {
       OR: [{ wakeAt: null }, { wakeAt: { lte: now } }],
     };
     const batchSize = this.options.batchSize ?? 100;
+    const shardConfig = resolveShardConfig();
     const rows = await this.prisma.run.findMany({
       where: {
+        ...(shardConfig
+          ? {
+              AND: [
+                {
+                  OR: [
+                    { bot: { computer: { shard: shardConfig.shard } } },
+                    ...(shardConfig.isDefault
+                      ? [{ bot: { computer: { shard: null } } }, { bot: { computerId: null } }]
+                      : []),
+                  ],
+                },
+              ],
+            }
+          : {}),
         trigger:
           lane === "background"
             ? { in: ["routine", "reaction"] }

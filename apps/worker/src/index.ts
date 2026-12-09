@@ -109,8 +109,9 @@ async function main() {
   const poolMax = parsePositiveInteger(process.env.DB_POOL_MAX, 8);
   // Three queue listeners and reconciliation leadership hold connections. Leave
   // room for job queries and transactions instead of starting a stalled worker.
-  if (process.env.WAKEUP_DRIVER !== "memory" && poolMax < 6)
-    throw new Error("DB_POOL_MAX must be at least 6 for the Graphile worker");
+  const singleRunner = process.env.ARGO_GRAPHILE_SINGLE_RUNNER === "true";
+  if (process.env.WAKEUP_DRIVER !== "memory" && poolMax < (singleRunner ? 3 : 6))
+    throw new Error("DB_POOL_MAX too small for the Graphile worker");
   // Prisma, queue publishing, the three queue listeners and reconciliation
   // leadership share one bounded pool rather than opening a pool per component.
   // A larger max competes for Postgres max_connections (53300).
@@ -126,6 +127,7 @@ async function main() {
   const realtime = new PostgresRealtimeFanout({
     connectionString: process.env.REALTIME_DATABASE_URL ?? databaseUrl,
     publisher: pool,
+    listen: process.env.ARGO_REALTIME_LISTEN !== "false",
   });
   const secrets = await createWorkerSecretStore(process.env, realtime);
   if (secrets.describe().capabilities.degraded)
@@ -227,7 +229,8 @@ async function main() {
   const inMemoryJobs = process.env.WAKEUP_DRIVER === "memory" ? new InMemoryJobQueue() : undefined;
   const runs = new RunStarter(realtime, { signal: shutdown.signal });
   const jobs: JobPublisher =
-    inMemoryJobs ?? new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs);
+    inMemoryJobs ??
+    new RunJobPublisher(prisma, new GraphileJobPublisher(pool, prisma), runs, realtime);
   const { messaging } = installedMessaging(
     prisma,
     secrets,
@@ -327,6 +330,7 @@ async function main() {
       new RunWorkerHost(prisma, realtime, runs, { pool }),
       createReservedGraphileJobWorkerHost(pool, {
         concurrency: parsePositiveInteger(process.env.GRAPHILE_WORKER_CONCURRENCY, 4),
+        singleRunner,
       }),
     );
 

@@ -368,7 +368,12 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const jobPool = created.pool ?? ownedJobPool;
   const shutdown = new AbortController();
   // Chat starts in the process that receives it; the worker only takes what this one can't.
-  const runs = inMemoryJobs ? undefined : new RunStarter(realtime, { signal: shutdown.signal });
+  const runs = inMemoryJobs
+    ? undefined
+    : new RunStarter(realtime, {
+        signal: shutdown.signal,
+        executeLocally: process.env.ARGO_API_RUN_EXECUTION !== "off",
+      });
   const jobs =
     inMemoryJobs ??
     new RunJobPublisher(
@@ -381,6 +386,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         prisma,
       ),
       runs!,
+      realtime,
     );
   const ticketChanges = createTicketChangeNotifier({
     boardEvents,

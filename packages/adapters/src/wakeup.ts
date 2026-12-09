@@ -15,11 +15,12 @@ import { makeWorkerUtils, run } from "graphile-worker";
 import type { Pool } from "pg";
 import { recordHistoryCompactAttemptsExhausted } from "./history-compaction.js";
 import { RunExecutionHost } from "./run-execution.js";
+import { forbiddenShardFlags, resolveShardConfig } from "./shard.js";
 
 // Adapter-local task name: the shared job contract remains run.continue. Older
 // publishers can keep publishing it while a new worker drains the legacy queue.
 const INTERACTIVE_RUN_TASK = "run.interactive";
-type RunLookup = Pick<PrismaClient, "run">;
+type RunLookup = Pick<PrismaClient, "run" | "computer">;
 type Workload = "interactive" | "background" | "maintenance";
 
 async function isInteractiveRun(prisma: RunLookup, runId: string): Promise<boolean> {
@@ -65,7 +66,9 @@ export class GraphileJobPublisher implements JobPublisher {
       (await isInteractiveRun(this.prisma, job.payload.runId))
         ? INTERACTIVE_RUN_TASK
         : job.name;
+    const shardFlag = await this.shardFlag(job);
     await utils.addJob(task, wrapJobPayload(job.payload), {
+      ...(shardFlag ? { flags: [shardFlag] } : {}),
       runAt: job.availableAt,
       jobKey: job.replaceKey,
       maxAttempts: job.maxAttempts,
@@ -96,6 +99,28 @@ export class GraphileJobPublisher implements JobPublisher {
         ),
       );
     }
+  }
+
+  private async shardFlag(job: BackgroundJob): Promise<string | undefined> {
+    const config = resolveShardConfig();
+    if (!config || !this.prisma) return undefined;
+    const payload = job.payload as { computerId?: unknown; runId?: unknown };
+    let shard: string | null | undefined;
+    if (typeof payload.computerId === "string") {
+      shard = (
+        await this.prisma.computer.findUnique({
+          where: { id: payload.computerId },
+          select: { shard: true },
+        })
+      )?.shard;
+    } else if (typeof payload.runId === "string") {
+      const run = await this.prisma.run.findUnique({
+        where: { id: payload.runId },
+        select: { bot: { select: { computer: { select: { shard: true } } } } },
+      });
+      shard = run?.bot.computer?.shard;
+    } else return undefined;
+    return `shard:${shard ?? config.shards[0]}`;
   }
 
   async cancel(key: string): Promise<void> {
@@ -263,6 +288,7 @@ export class GraphileJobWorkerHost implements JobWorkerHost {
       // Graphile kills the process by re-raising SIGTERM once its own jobs stop, before the
       // host's shutdown has handed back the runs it executes outside Graphile.
       noHandleSignals: true,
+      forbiddenFlags: forbiddenShardFlags(resolveShardConfig()),
       taskList,
       ...(this.options.localQueueSize
         ? { preset: { worker: { localQueue: { size: this.options.localQueueSize } } } }
@@ -338,8 +364,16 @@ const MAINTENANCE_LOCAL_QUEUE_SIZE = 10;
 /** Long agent turns cannot occupy the capacity reserved for other workloads. */
 export function createReservedGraphileJobWorkerHost(
   pool: Pool,
-  options: { concurrency?: number; pollInterval?: number } = {},
+  options: { concurrency?: number; pollInterval?: number; singleRunner?: boolean } = {},
 ): JobWorkerHost {
+  // Pool diet: one runner = one LISTEN connection instead of three.
+  if (options.singleRunner) {
+    return new GraphileJobWorkerHost(pool, {
+      concurrency: options.concurrency ?? 4,
+      pollInterval: options.pollInterval,
+      localQueueSize: MAINTENANCE_LOCAL_QUEUE_SIZE,
+    });
+  }
   const hosts = (["interactive", "background", "maintenance"] as const).map(
     (workload) =>
       new GraphileJobWorkerHost(pool, {

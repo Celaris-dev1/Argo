@@ -1454,9 +1454,14 @@ model Computer {
   bots                    Bot[]
   executionLeases         ComputerExecutionLease[]
   maintenanceId           String?
+  /// Owning host shard; null is a legacy row owned by the default shard.
+  shard                   String?
+  /// Bumped on every shard takeover; stale hosts must not re-activate the computer.
+  hostEpoch               Int                      @default(0)
   updates                 ComputerUpdate[]
 
   @@index([spaceId, scope])
+  @@index([shard, state])
   @@map("computers")
 }
 

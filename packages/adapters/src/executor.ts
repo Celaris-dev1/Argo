@@ -188,6 +188,7 @@ import {
 } from "./run-turn-images.js";
 import { loadAgentScratchpadContext } from "./scratchpad-context.js";
 import { inferScript } from "./scripted-runtime.js";
+import { ownsComputerShard, resolveShardConfig } from "./shard.js";
 import { listAgentSkillRecords } from "./skill-tools.js";
 import { withSmallModelDisabledTools } from "./small-model.js";
 import {
@@ -246,6 +247,14 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         ...(run.userId ? { "user.id": run.userId } : {}),
       });
       if (isTerminal(run.status as RunStatus)) return;
+      const shardConfig = resolveShardConfig();
+      if (shardConfig) {
+        const owner = await deps.prisma.bot.findUnique({
+          where: { id: run.botId },
+          select: { computer: { select: { shard: true } } },
+        });
+        if (!ownsComputerShard(owner?.computer?.shard, shardConfig)) return;
+      }
       let { resumeCheckpoint, heldForTakeover, takeoverResume } = takeoverContinuePlan(run);
 
       const fence = nextFence(run.leaseFence);
