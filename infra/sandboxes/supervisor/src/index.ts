@@ -67,6 +67,7 @@ import { assertComputerHomeWritable } from "./home-ownership.js";
 import {
   checkHomeStorage,
   forgetHomeStorage,
+  hasUnlimitedHomeStorage,
   homeStorageOverrun,
   homeStorageRefusal,
   isCleanupCommand,
@@ -500,9 +501,11 @@ app.post("/computers/:id/exec", async (c) => {
         .stdout,
     );
   const cleanup = isCleanupCommand(body.argv);
+  // The space id was checked against the container's identity above.
+  const unlimitedStorage = hasUnlimitedHomeStorage(c.req.header("x-argo-space-id"));
   if (cleanup) {
     forgetHomeStorage(id);
-  } else {
+  } else if (!unlimitedStorage) {
     const storage = await checkHomeStorage(id, measureHome);
     if (!storage.ok)
       return c.json({ stdout: "", stderr: homeStorageRefusal(storage), code: 1 }, 200);
@@ -536,7 +539,7 @@ app.post("/computers/:id/exec", async (c) => {
             ],
             timeoutMs,
             // One long command (an SDK download, an unzip) can fill the shared disk on its own.
-            ...(cleanup || resolveMaxHomeMb() <= 0
+            ...(cleanup || unlimitedStorage || resolveMaxHomeMb() <= 0
               ? {}
               : {
                   stopWhen: {

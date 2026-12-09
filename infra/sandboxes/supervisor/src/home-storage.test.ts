@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkHomeStorage,
+  hasUnlimitedHomeStorage,
   homeStorageOverrun,
   homeStorageRefusal,
   isCleanupCommand,
@@ -28,6 +29,18 @@ describe("home storage cap", () => {
     expect(isCleanupCommand(["mkdir", "-p", "/home/argo/bots/a"])).toBe(true);
     expect(isCleanupCommand(["bash", "-lc", "pip install torch"])).toBe(false);
     expect(isCleanupCommand(["rm", "-rf", "/home/argo/cache"])).toBe(true);
+    expect(isCleanupCommand(["bash", "-lc", "cd /home/argo && rm -rf big && echo done"])).toBe(
+      true,
+    );
+    expect(isCleanupCommand(["bash", "-lc", "cd /home/argo && pip install torch"])).toBe(false);
+  });
+
+  it("exempts listed spaces from the cap", () => {
+    expect(hasUnlimitedHomeStorage("space-1", " space-1 ,space-2 ")).toBe(true);
+    expect(hasUnlimitedHomeStorage("space-3", "space-1,space-2")).toBe(false);
+    expect(hasUnlimitedHomeStorage(undefined, "space-1")).toBe(false);
+    expect(hasUnlimitedHomeStorage("space-1", undefined)).toBe(false);
+    expect(hasUnlimitedHomeStorage("space-1", "")).toBe(false);
   });
 
   it("refuses a full home and allows when measuring fails", async () => {

@@ -12,6 +12,19 @@ export function resolveMaxHomeMb(value = process.env.ARGO_MAX_HOME_MB): number {
   return mb;
 }
 
+/** True when the space is exempt from the cap via `ARGO_UNLIMITED_STORAGE_SPACE_IDS`. */
+export function hasUnlimitedHomeStorage(
+  spaceId: string | undefined,
+  value = process.env.ARGO_UNLIMITED_STORAGE_SPACE_IDS,
+): boolean {
+  if (!spaceId) return false;
+  return (value ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .includes(spaceId);
+}
+
 /** Megabytes from `du -sxm` output, or undefined when it cannot be read. */
 export function parseDuMb(stdout: string): number | undefined {
   const match = stdout.match(/^(\d+)\s/);
@@ -20,6 +33,9 @@ export function parseDuMb(stdout: string): number | undefined {
 
 const CLEANUP_COMMANDS = new Set([
   "rm",
+  // Bots chain cleanup as `cd <dir> && rm ... && echo done`.
+  "cd",
+  "echo",
   // Empty folders take no real space; runs make them before the bot can act.
   "mkdir",
   "rmdir",

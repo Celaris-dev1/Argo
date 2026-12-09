@@ -30,6 +30,7 @@ import {
 } from "./home-archive.js";
 import { objectStorageConfigFromEnv, S3ObjectStorage } from "./s3-object-storage.js";
 import { shardedObjectStorageFromEnv } from "./sharded-object-storage.js";
+import { workspaceSaveLimitsForUser } from "./workspace-save-policy.js";
 
 const HOMES_PREFIX = "homes/";
 const SWEEP_INTERVAL_MS = 60 * 60_000;
@@ -63,6 +64,8 @@ export interface AgentHomeRecords {
   revisions(storageIds: readonly string[]): Promise<Map<string, string | null>>;
   /** The computer kind of each home that still has a computer. */
   kinds(homeKeys: readonly string[]): Promise<Map<string, string>>;
+  /** The user who owns the home's computer, for per-user save limits. */
+  ownerId?(homeKey: string): Promise<string | undefined>;
 }
 
 export class HomeSaveConflictError extends Error {
@@ -372,12 +375,13 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
     const digest = createHash("sha256");
     const home = options.source ?? this.pathFor(botId);
     await mkdir(home, { recursive: true });
+    const saveLimits = workspaceSaveLimitsForUser(await this.records.ownerId?.(botId));
     await this.storage.put(
       key,
       sealArtifact(
         stored.key,
         sealedId(stored.storageId, revision),
-        tap(packHome(home, this.limits), digest),
+        tap(packHome(home, this.limits, saveLimits), digest),
       ),
     );
     const discard = () => this.storage.delete([key]).catch(() => undefined);
@@ -522,6 +526,7 @@ export class PrismaAgentHomeRecords implements AgentHomeRecords {
         select: {
           id: true,
           spaceId: true,
+          userId: true,
           homeStorageId: true,
           homeStorageKey: true,
           homeStorageRevision: true,
@@ -557,6 +562,10 @@ export class PrismaAgentHomeRecords implements AgentHomeRecords {
       if (!current || current.updatedAt.getTime() === row.updatedAt.getTime()) return false;
     }
     return false;
+  }
+
+  async ownerId(homeKey: string): Promise<string | undefined> {
+    return (await this.row(homeKey))?.userId;
   }
 
   async load(homeKey: string): Promise<StoredHome | undefined> {
