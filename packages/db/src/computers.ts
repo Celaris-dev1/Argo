@@ -248,6 +248,18 @@ export async function expireComputerExecutionLeases(
   });
 }
 
+function assignComputerShard(scopeKey: string): string | undefined {
+  const shard = process.env.ARGO_SHARD?.trim();
+  if (!shard) return undefined;
+  const shards = (process.env.ARGO_SHARDS ?? shard)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let hash = 0;
+  for (let i = 0; i < scopeKey.length; i++) hash = (hash * 31 + scopeKey.charCodeAt(i)) >>> 0;
+  return shards[hash % shards.length] ?? shard;
+}
+
 function upsertComputerRecord(
   prisma: ComputerDb,
   input: {
@@ -268,6 +280,7 @@ function upsertComputerRecord(
       scopeKey,
       homeKey: computerHomeKey(input),
       kind: input.kind,
+      shard: assignComputerShard(scopeKey),
     },
     update: {},
   });

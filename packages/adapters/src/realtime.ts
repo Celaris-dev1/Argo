@@ -22,6 +22,8 @@ export interface PostgresRealtimeOptions {
     query(sql: string, values: unknown[]): Promise<unknown>;
   };
   clientFactory?: () => RealtimeListenerClient;
+  /** False keeps publish-only: no LISTEN connection (pool diet on shard workers). */
+  listen?: boolean;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   random?: () => number;
@@ -76,7 +78,7 @@ export class PostgresRealtimeFanout implements RealtimeFanout {
     const topicSubscribers = this.subscribers.get(topic) ?? new Set<Subscriber>();
     topicSubscribers.add(onMessage);
     this.subscribers.set(topic, topicSubscribers);
-    void this.ensureConnected().catch(() => undefined);
+    if (this.options.listen !== false) void this.ensureConnected().catch(() => undefined);
 
     let subscribed = true;
     return async () => {

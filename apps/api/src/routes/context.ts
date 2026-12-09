@@ -83,6 +83,8 @@ export function createRouterContext(deps: RouterDeps) {
     /** The signed-in session, so a push token ends with the session that registered it. */
     sessionId?: string;
     signal?: AbortSignal;
+    /** Request headers, so a foreign-shard computer op can delegate to its peer API. */
+    headers?: Headers;
     /** Re-runs the request's auth so a long-lived stream notices sign-out and revocation. */
     stillAuthorized?: () => Promise<boolean>;
   }>();

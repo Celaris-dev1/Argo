@@ -75,22 +75,28 @@ export function createDb(
   if (!options.keyProvider && (process.env.MASTER_KEY_PROVIDER?.trim() || "local") !== "local")
     throw new Error("MASTER_KEY_PROVIDER needs createDb(url, { keyProvider }) from @argo/adapters");
   const pool = createPool(connectionString, options);
-  const keyPool = new Pool({
-    connectionString,
-    max: 2,
-    connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,
-    idleTimeoutMillis: 30_000,
-    application_name: options.applicationName && `${options.applicationName}-keys`,
-    keepAlive: true,
-  });
-  keyPool.on("error", () => undefined);
-  installDbContext(keyPool);
-  installSaturationReport(keyPool, keyPool.options.application_name);
-  const end = pool.end.bind(pool) as () => Promise<void>;
-  pool.end = (async () => {
-    await keyPool.end().catch(() => undefined);
-    await end();
-  }) as Pool["end"];
+  const keyPoolMax = Number.parseInt(process.env.DB_KEY_POOL_MAX ?? "2", 10);
+  const keyPool =
+    keyPoolMax === 0
+      ? pool
+      : new Pool({
+          connectionString,
+          max: Number.isFinite(keyPoolMax) && keyPoolMax > 0 ? keyPoolMax : 2,
+          connectionTimeoutMillis: CHECKOUT_TIMEOUT_MS,
+          idleTimeoutMillis: 30_000,
+          application_name: options.applicationName && `${options.applicationName}-keys`,
+          keepAlive: true,
+        });
+  if (keyPool !== pool) {
+    keyPool.on("error", () => undefined);
+    installDbContext(keyPool);
+    installSaturationReport(keyPool, keyPool.options.application_name);
+    const end = pool.end.bind(pool) as () => Promise<void>;
+    pool.end = (async () => {
+      await keyPool.end().catch(() => undefined);
+      await end();
+    }) as Pool["end"];
+  }
   const contentKeys = new ContentKeyRing(
     options.keyProvider ?? lazyKeyProvider(() => new LocalKeyProvider(masterKeysFromEnv())),
     new PgSpaceKeyStore(keyPool),

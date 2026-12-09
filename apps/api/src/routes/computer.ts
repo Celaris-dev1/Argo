@@ -9,6 +9,7 @@ import {
   ComputerBusyError,
   checkpointAndStopComputer,
   clearInactiveUserComputerControl,
+  computerShardOwner,
   computerSupportsTerminal,
   computerSupportsUpdate,
   computerUpdateView,
@@ -20,6 +21,7 @@ import {
   isComputerScreenUnavailable,
   isSandboxGoneError,
   openCodingSurface,
+  ownsComputerShard,
   provisionComputer,
   queueComputerUpdate,
   rateLimitEnds,
@@ -28,16 +30,18 @@ import {
   resolveBotUploadPath,
   resolveBotWorkspaceCwd,
   resolveBotWorkspacePath,
+  resolveShardConfig,
   revokeScreenControl,
   scheduleComputerControlExpiry,
   scheduleComputerSleep,
   screenLeaseIdForRun,
+  shardPeerUrl,
   sleepDeferReason,
   takeoverLeaseMs,
   toComputerRef,
   touchRunningComputer,
 } from "@argo/adapters";
-import type { Actor, ComputerReleaseReason, ComputerStatus } from "@argo/contracts";
+import type { Actor, ComputerReleaseReason, ComputerStatus, ComputerUpdate } from "@argo/contracts";
 import {
   attachmentMaxBytes,
   attachmentSizeLabel,
@@ -71,6 +75,89 @@ const MAX_COMPUTER_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 /** Each command writes a running and a done event, so this keeps about 100 commands. */
 const COMPUTER_COMMAND_HISTORY_EVENTS = 200;
 
+/** Marks a request already delegated once, so a misrouted peer never loops or acts locally. */
+export const SHARD_FORWARDED_HEADER = "x-argo-shard-forwarded";
+const PEER_DELEGATE_TIMEOUT_MS = 10 * 60 * 1000;
+const PEER_ERROR_CODES = new Set([
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "TOO_MANY_REQUESTS",
+  "SERVICE_UNAVAILABLE",
+]);
+
+/**
+ * A computer operation that would touch this host's supervisor/home must run
+ * on the shard that owns the computer. Returns undefined when this stack owns
+ * it (including single-host, ARGO_SHARD unset); otherwise delegates the whole
+ * RPC to the peer API from ARGO_SHARD_PEER_URLS, forwarding only the caller's
+ * auth/space headers so the peer re-authenticates the same session. With no
+ * peer configured (or a request already delegated once) it fails safe with a
+ * conflict instead of hitting the local supervisor.
+ */
+export async function delegateForeignComputerOp<T>(
+  op: string,
+  input: unknown,
+  computerShard: string | null | undefined,
+  context: { headers?: Headers; signal?: AbortSignal },
+  deps: {
+    env?: Record<string, string | undefined>;
+    fetchFn?: typeof fetch;
+  } = {},
+): Promise<T | undefined> {
+  const config = resolveShardConfig(deps.env);
+  if (!config || ownsComputerShard(computerShard, config)) return undefined;
+  const peer = shardPeerUrl(computerShardOwner(computerShard, config), deps.env);
+  if (!peer || !context.headers || context.headers.has(SHARD_FORWARDED_HEADER)) {
+    throw new ORPCError("CONFLICT", {
+      message: "Computer is hosted on another shard; try again",
+    });
+  }
+  const headers = new Headers({ "content-type": "application/json" });
+  for (const name of ["authorization", "cookie", "x-argo-space-id"]) {
+    const value = context.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  headers.set(SHARD_FORWARDED_HEADER, config.shard);
+  const timeout = AbortSignal.timeout(PEER_DELEGATE_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await (deps.fetchFn ?? fetch)(`${peer}/rpc/computer/${op}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ json: input }),
+      signal: context.signal ? AbortSignal.any([context.signal, timeout]) : timeout,
+    });
+  } catch (error) {
+    if (context.signal?.aborted) throw error;
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "Computer host is unavailable; try again",
+    });
+  }
+  const body = (await response.json().catch(() => undefined)) as { json?: unknown } | undefined;
+  if (!response.ok) {
+    const peerError = body?.json as { code?: unknown; message?: unknown } | undefined;
+    const code =
+      typeof peerError?.code === "string" && PEER_ERROR_CODES.has(peerError.code)
+        ? peerError.code
+        : "SERVICE_UNAVAILABLE";
+    throw new ORPCError(code as "CONFLICT", {
+      message:
+        typeof peerError?.message === "string" && peerError.message
+          ? peerError.message
+          : "Computer host is unavailable; try again",
+    });
+  }
+  if (!body || !("json" in body)) {
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      message: "Computer host is unavailable; try again",
+    });
+  }
+  return body.json as T;
+}
+
 export function computerRoutes(ctx: RouterContext) {
   const { deps, repos, taughtSkills, authed } = ctx;
   return {
@@ -81,6 +168,13 @@ export function computerRoutes(ctx: RouterContext) {
       boot: authed.computer.boot.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<ComputerStatus>(
+          "boot",
+          input,
+          bot.computer.shard,
+          context,
+        );
+        if (delegated !== undefined) return delegated;
         if (bot.computer.state === "running" && bot.computer.providerRef) {
           try {
             await ensureComputerWorkspaceLayout(
@@ -137,6 +231,13 @@ export function computerRoutes(ctx: RouterContext) {
       stop: authed.computer.stop.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<ComputerStatus>(
+          "stop",
+          input,
+          bot.computer.shard,
+          context,
+        );
+        if (delegated !== undefined) return delegated;
         // A repeated Stop must not turn an unsafe guest back into an auto-startable one.
         if (bot.computer.state === "quarantined") {
           if (bot.computer.providerRef)
@@ -252,6 +353,13 @@ export function computerRoutes(ctx: RouterContext) {
       recover: authed.computer.recover.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<ComputerUpdate>(
+          "recover",
+          input,
+          bot.computer.shard,
+          context,
+        );
+        if (delegated !== undefined) return delegated;
         try {
           return await queueComputerUpdate(deps, bot.computer.id, bot.id, "recover");
         } catch (error) {
@@ -266,6 +374,13 @@ export function computerRoutes(ctx: RouterContext) {
       update: authed.computer.update.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<ComputerUpdate>(
+          "update",
+          input,
+          bot.computer.shard,
+          context,
+        );
+        if (delegated !== undefined) return delegated;
         if (!computerSupportsUpdate(bot.computer.kind))
           throw new ORPCError("BAD_REQUEST", {
             message: "Computer update is not available on this device",
@@ -320,6 +435,13 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       takeover: authed.computer.takeover.handler(async ({ context, input }) => {
         let bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{
+            leaseId: string;
+            expiresAt: string;
+          }>("takeover", input, bot.computer.shard, context);
+          if (delegated !== undefined) return delegated;
+        }
         if (!bot.computer?.providerRef || bot.computer.state !== "running") {
           throw new ORPCError("BAD_REQUEST", { message: "computer must be running" });
         }
@@ -473,11 +595,30 @@ export function computerRoutes(ctx: RouterContext) {
         return { leaseId, expiresAt: expiresAt.toISOString() };
       }),
       release: authed.computer.release.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{ ok: true }>(
+            "release",
+            input,
+            bot.computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         await releaseComputerControl(deps, context.actor, input.botId, input.reason);
         return { ok: true as const };
       }),
       input: authed.computer.input.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{ ok: true }>(
+            "input",
+            input,
+            bot.computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         const computer = bot.computer;
         if (!computer || !hasActiveComputerControl(computer) || computer.controlBotId !== bot.id) {
           await expireStaleComputerControl(deps, computer);
@@ -538,6 +679,10 @@ export function computerRoutes(ctx: RouterContext) {
       files: authed.computer.files.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<
+          Array<{ path: string; kind: "file" | "dir"; size: number }>
+        >("files", input, bot.computer.shard, context);
+        if (delegated !== undefined) return delegated;
         const computer = bot.computer;
         const computerMode = parseComputerMode(computer.scope);
         const ctx = computerContext(context.actor, bot.id, "files");
@@ -563,6 +708,13 @@ export function computerRoutes(ctx: RouterContext) {
       readFile: authed.computer.readFile.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<{ path: string; content: string }>(
+          "readFile",
+          input,
+          bot.computer.shard,
+          context,
+        );
+        if (delegated !== undefined) return delegated;
         const computerMode = parseComputerMode(bot.computer.scope);
         const ctx = computerContext(context.actor, bot.id, "read");
         const storedPath = resolveBotWorkspacePath(computerMode, bot.id, input.path);
@@ -606,6 +758,11 @@ export function computerRoutes(ctx: RouterContext) {
         const bot = await repos.getBot(context.actor, input.botId);
         const computer = bot.computer;
         if (!computer) throw new IsolationError();
+        const delegated = await delegateForeignComputerOp<{
+          path: string;
+          contentBase64: string;
+        }>("downloadFile", input, computer.shard, context);
+        if (delegated !== undefined) return delegated;
         // The stopped-computer home store is text-only; binary transfer needs the live machine.
         if (computer.state !== "running" || !computer.providerRef) {
           throw new ORPCError("CONFLICT", { message: "Start the computer first." });
@@ -635,6 +792,15 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       uploadFile: authed.computer.uploadFile.handler(async ({ context, input }) => {
         let bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{ ok: true }>(
+            "uploadFile",
+            input,
+            bot.computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         if (await expireStaleComputerControl(deps, bot.computer)) {
           bot = await repos.getBot(context.actor, input.botId);
         }
@@ -695,6 +861,15 @@ export function computerRoutes(ctx: RouterContext) {
       coding: authed.computer.coding.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         const computer = bot.computer;
+        if (computer) {
+          const delegated = await delegateForeignComputerOp<{ surface: "desktop" | "cli" }>(
+            "coding",
+            input,
+            computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         if (!computer?.providerRef || computer.state !== "running") {
           throw new ORPCError("CONFLICT", { message: "Start the computer first." });
         }
@@ -709,6 +884,15 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       terminalUrl: authed.computer.terminalUrl.handler(async ({ context, input }) => {
         let bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{ url: string | null }>(
+            "terminalUrl",
+            input,
+            bot.computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         if (await expireStaleComputerControl(deps, bot.computer)) {
           bot = await repos.getBot(context.actor, input.botId);
         }
@@ -766,6 +950,15 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       screenUrl: authed.computer.screenUrl.handler(async ({ context, input }) => {
         let bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{ url: string | null }>(
+            "screenUrl",
+            input,
+            bot.computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         if (await expireStaleComputerControl(deps, bot.computer)) {
           bot = await repos.getBot(context.actor, input.botId);
         }
@@ -820,6 +1013,15 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       heartbeat: authed.computer.heartbeat.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
+        if (bot.computer) {
+          const delegated = await delegateForeignComputerOp<{ ok: true }>(
+            "heartbeat",
+            input,
+            bot.computer.shard,
+            context,
+          );
+          if (delegated !== undefined) return delegated;
+        }
         if (bot.computer?.state === "running" && bot.computer.providerRef) {
           await deps.prisma.computer.updateMany({
             where: { id: bot.computer.id, state: "running" },
@@ -981,7 +1183,7 @@ export async function releaseComputerControl(
 
 async function runComputerReplace(
   deps: RouterDeps,
-  context: { actor: Actor },
+  context: { actor: Actor; headers?: Headers; signal?: AbortSignal },
   botId: string,
   mode: "recover" | "reset" | "update",
   operationId: string,
@@ -989,6 +1191,13 @@ async function runComputerReplace(
   const repos = createRepos(deps.prisma);
   const bot = await repos.getBot(context.actor, botId);
   if (!bot.computer) throw new IsolationError();
+  const delegated = await delegateForeignComputerOp<ComputerStatus>(
+    mode,
+    { botId },
+    bot.computer.shard,
+    context,
+  );
+  if (delegated !== undefined) return delegated;
   if (mode === "update" && !computerSupportsUpdate(bot.computer.kind)) {
     throw new ORPCError("BAD_REQUEST", {
       message: "Computer update is not available on this device",

@@ -1,0 +1,149 @@
+/**
+ * Shard affinity: each host stack owns one shard; a computer belongs to exactly
+ * one shard (null = legacy row owned by the default/first shard). Unset
+ * ARGO_SHARD means single-host behaviour with no gating.
+ *
+ * Takeover fencing (standby hosts): there is no in-repo rotate script, so a
+ * takeover is an operator sequence, fenced by `computers.hostEpoch`:
+ *   1. Confirm the old host is dead or fenced off (its API/worker/supervisor
+ *      stopped). Never run two stacks with the same ARGO_SHARD.
+ *   2. Start the standby with ARGO_SHARD set to its own shard and the same
+ *      ARGO_SHARDS list, then claim the dead shard's computers with
+ *      claimShardTakeover (bumps hostEpoch, reassigns shard). Provision and
+ *      idle-sleep claims CAS on shard+hostEpoch, so a revived old host loses
+ *      every claim instead of re-activating a taken-over computer; its
+ *      executor/API guards also refuse foreign-shard work.
+ *   3. If the dead shard was the messaging owner (first in ARGO_SHARDS),
+ *      promote the standby by putting it first in ARGO_SHARDS everywhere (or
+ *      set ARGO_MESSAGING_OWNER=true there and =false on every other stack)
+ *      before starting its API, so Telegram polling/inbox have one owner.
+ *   4. Only then let runs/boot requests reach the standby: homes hydrate from
+ *      object storage, so a computer whose last checkpoint never landed keeps
+ *      its previous stored revision rather than the dead host's disk.
+ */
+import type { PrismaClient } from "@argo/db";
+
+export interface ShardConfig {
+  shard: string;
+  shards: string[];
+  isDefault: boolean;
+}
+
+export function resolveShardConfig(
+  env: Record<string, string | undefined> = process.env,
+): ShardConfig | undefined {
+  const shard = env.ARGO_SHARD?.trim();
+  if (!shard) return undefined;
+  const shards = (env.ARGO_SHARDS ?? shard)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!shards.includes(shard)) shards.unshift(shard);
+  return { shard, shards, isDefault: shards[0] === shard };
+}
+
+export function ownsComputerShard(
+  computerShard: string | null | undefined,
+  config: ShardConfig | undefined,
+): boolean {
+  if (!config) return true;
+  if (!computerShard) return config.isDefault;
+  return computerShard === config.shard;
+}
+
+/** The shard that owns a computer row; legacy null rows belong to the default. */
+export function computerShardOwner(
+  computerShard: string | null | undefined,
+  config: ShardConfig | undefined,
+): string | undefined {
+  return computerShard ?? config?.shards[0];
+}
+
+export function shardRunTopic(shard: string | null | undefined, config?: ShardConfig): string {
+  const owner = shard ?? config?.shards[0];
+  return owner ? `runs:ready:${owner}` : "runs:ready";
+}
+
+export function forbiddenShardFlags(config: ShardConfig | undefined): string[] {
+  if (!config) return [];
+  return config.shards.filter((s) => s !== config.shard).map((s) => `shard:${s}`);
+}
+
+/** Deterministic assignment for a new computer across the configured shards. */
+export function assignShard(scopeKey: string, config: ShardConfig | undefined): string | undefined {
+  if (!config) return undefined;
+  let hash = 0;
+  for (let i = 0; i < scopeKey.length; i++) hash = (hash * 31 + scopeKey.charCodeAt(i)) >>> 0;
+  return config.shards[hash % config.shards.length];
+}
+
+/**
+ * Exactly one stack runs inbound messaging (Telegram long-poll, messaging
+ * webhooks/team-chat bridges, bot inbox) and drains the messaging outbox:
+ * the default (first) shard, or the single host when ARGO_SHARD is unset.
+ * ARGO_MESSAGING_OWNER=true/false overrides for a takeover where the shard
+ * order cannot change first; set it on every stack or none.
+ */
+export function isMessagingOwner(env: Record<string, string | undefined> = process.env): boolean {
+  const override = env.ARGO_MESSAGING_OWNER?.trim().toLowerCase();
+  if (override === "true") return true;
+  if (override === "false") return false;
+  const config = resolveShardConfig(env);
+  return !config || config.isDefault;
+}
+
+/**
+ * Peer API base URL for delegating a foreign-shard computer operation, from
+ * ARGO_SHARD_PEER_URLS="k=https://peer.example,n=http://10.0.0.2:3000".
+ * Only operator-configured http(s) URLs count; anything else is ignored so a
+ * malformed value degrades to the safe conflict instead of a stray request.
+ */
+export function shardPeerUrl(
+  owner: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  if (!owner) return undefined;
+  for (const entry of (env.ARGO_SHARD_PEER_URLS ?? "").split(",")) {
+    const eq = entry.indexOf("=");
+    if (eq <= 0 || entry.slice(0, eq).trim() !== owner) continue;
+    try {
+      const url = new URL(entry.slice(eq + 1).trim());
+      if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+      return url.toString().replace(/\/$/, "");
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Claim every computer of a dead shard for this stack's shard, bumping
+ * hostEpoch so claims CASed on the old epoch fail on a revived old host.
+ * Running/booting/suspending rows are left alone unless `includeActive` is
+ * set, which the operator must only do once the old host is confirmed dead:
+ * its containers are unreachable, so those computers restart from their last
+ * stored home revision on this host. Legacy null-shard rows belong to the
+ * default shard and are claimed when taking that shard over.
+ */
+export async function claimShardTakeover(
+  prisma: Pick<PrismaClient, "computer">,
+  input: { fromShard: string; includeActive?: boolean },
+  config: ShardConfig | undefined = resolveShardConfig(),
+): Promise<number> {
+  if (!config) throw new Error("claimShardTakeover needs ARGO_SHARD set on the standby");
+  if (input.fromShard === config.shard) throw new Error("cannot take over this stack's own shard");
+  if (!config.shards.includes(input.fromShard))
+    throw new Error(`unknown shard ${input.fromShard}; not in ARGO_SHARDS`);
+  const claimed = await prisma.computer.updateMany({
+    where: {
+      OR: [
+        { shard: input.fromShard },
+        ...(input.fromShard === config.shards[0] ? [{ shard: null }] : []),
+      ],
+      ...(input.includeActive ? {} : { state: { notIn: ["running", "booting", "suspending"] } }),
+    },
+    data: { shard: config.shard, hostEpoch: { increment: 1 } },
+  });
+  return claimed.count;
+}

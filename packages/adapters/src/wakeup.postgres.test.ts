@@ -100,7 +100,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
           trigger: where.id.startsWith("routine-") ? "routine" : "user",
         }),
       },
-    } as unknown as Pick<PrismaClient, "run">;
+    } as unknown as Pick<PrismaClient, "run" | "computer">;
     const publisher = new GraphileJobPublisher(testPool(), prisma);
     const legacy = new GraphileJobPublisher(testPool());
     const host = createReservedGraphileJobWorkerHost(testPool(), {
@@ -225,7 +225,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
     async (locked) => {
       const prisma = { run: { findUnique: async () => ({ trigger: "user" }) } } as unknown as Pick<
         PrismaClient,
-        "run"
+        "run" | "computer"
       >;
       const publisher = new GraphileJobPublisher(testPool(), prisma);
       const legacy = new GraphileJobPublisher(testPool());
@@ -271,7 +271,7 @@ describePostgres("Graphile background jobs (PostgreSQL contract)", () => {
   it("keeps a failed legacy chat delivery keyed when reconciliation promotes it", async () => {
     const prisma = {
       run: { findUnique: async () => ({ trigger: "user" }) },
-    } as unknown as Pick<PrismaClient, "run">;
+    } as unknown as Pick<PrismaClient, "run" | "computer">;
     const legacy = new GraphileJobPublisher(testPool());
     const publisher = new GraphileJobPublisher(testPool(), prisma);
     const host = createReservedGraphileJobWorkerHost(testPool(), {

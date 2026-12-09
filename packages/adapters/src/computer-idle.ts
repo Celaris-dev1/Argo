@@ -28,9 +28,10 @@ import { activeCodingAgent } from "./coding-agent-activity.js";
 import { expireComputerControl, hasActiveComputerControl } from "./computer-control.js";
 import { screenLeaseIdForRun, toComputerRef } from "./computer-lifecycle.js";
 import { checkpointComputerWorkspace } from "./computer-workspace.js";
-import { HomeSaveConflictError } from "./home-object-store.js";
+import { HomeSaveConflictError, ObjectAgentHomeStore } from "./home-object-store.js";
 import { sandboxAllowanceUsedUp } from "./sandbox-allowance.js";
 import { isSandboxDamagedError, isSandboxGoneError } from "./sandbox-errors.js";
+import { ownsComputerShard, resolveShardConfig } from "./shard.js";
 
 export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
 /**
@@ -419,6 +420,9 @@ export async function sleepComputerIfIdle(
   if (!computerIdleSleepEnabled()) return;
   let computer = await loadComputer(deps.prisma, computerId);
   if (!computer?.providerRef || !mayNeedSleep(computer)) return;
+  // A foreign shard's computer lives on that host's supervisor; its own stack
+  // checkpoints and stops it. No-op when ARGO_SHARD is unset.
+  if (!ownsComputerShard(computer.shard, resolveShardConfig())) return;
   // Native computers have no provisioned runtime to suspend; Electron owns their lifetime.
   if (computer.kind === "desktop") return;
 
@@ -426,6 +430,7 @@ export async function sleepComputerIfIdle(
     await expireComputerControl(deps, computer.id, computer.controlLeaseId);
     computer = await loadComputer(deps.prisma, computerId);
     if (!computer?.providerRef || !mayNeedSleep(computer)) return;
+    if (!ownsComputerShard(computer.shard, resolveShardConfig())) return;
   }
 
   const ref = toComputerRef(computer);
@@ -520,6 +525,7 @@ export async function sleepComputerIfIdle(
   };
 
   let damaged = false;
+  let checkpointRevision: string | undefined;
   try {
     const revision = await checkpointComputerWorkspace(
       deps.home,
@@ -529,6 +535,7 @@ export async function sleepComputerIfIdle(
       ctx,
       { prisma: deps.prisma, computer },
     );
+    checkpointRevision = revision;
     const saved =
       revision === undefined
         ? { count: 1 }
@@ -672,6 +679,7 @@ export async function sleepComputerIfIdle(
     activeMs: computer.runningSince ? Date.now() - computer.runningSince.getTime() : undefined,
   });
   await announceSuspended(deps, computer);
+  await evictDockerHomeAfterCheckpoint(deps, computer, damaged ? undefined : checkpointRevision);
   if (allowanceUsed)
     await postComputerNote(
       deps,
@@ -679,6 +687,53 @@ export async function sleepComputerIfIdle(
       `computer-allowance:${computer.id}:${computer.runningSince?.toISOString() ?? ""}`,
       `${COMPUTER_ALLOWANCE_USED_ERROR} The computer was saved and stopped.`,
     );
+}
+
+/**
+ * Docker homes live on this host's disk, so idle computers would keep it full
+ * forever. Once idle sleep has checkpointed the home to object storage and
+ * stopped the container, evict the local copy; the next boot hydrates it.
+ * Only on a sharded stack (or ARGO_EVICT_DOCKER_HOME=true): single-host
+ * behaviour is unchanged. A failed or guarded-out eviction keeps the copy.
+ */
+export function dockerHomeEvictionEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.ARGO_EVICT_DOCKER_HOME === "true" || resolveShardConfig(env) !== undefined;
+}
+
+async function evictDockerHomeAfterCheckpoint(
+  deps: { prisma: PrismaClient; home: AgentHomeStore },
+  computer: NonNullable<Awaited<ReturnType<typeof loadComputer>>>,
+  checkpointRevision: string | undefined,
+): Promise<void> {
+  if (
+    computer.kind !== "docker" ||
+    !checkpointRevision ||
+    !(deps.home instanceof ObjectAgentHomeStore) ||
+    !dockerHomeEvictionEnabled()
+  )
+    return;
+  try {
+    const evicted = await deps.home.evictCache(computer.homeKey, {
+      guard: async () => {
+        const row = await deps.prisma.computer.findUnique({
+          where: { id: computer.id },
+          select: { state: true, homeRevision: true, shard: true, hostEpoch: true },
+        });
+        return (
+          row?.state === "suspended" &&
+          row.homeRevision === checkpointRevision &&
+          row.shard === computer.shard &&
+          row.hostEpoch === computer.hostEpoch
+        );
+      },
+    });
+    if (evicted)
+      getLogger().info("computer.home_evicted", { "computer.id": computer.id, provider: "docker" });
+  } catch (error) {
+    getLogger().warn("computer.home_evict_failed", { "computer.id": computer.id, error });
+  }
 }
 
 /**
@@ -907,10 +962,23 @@ export function createIdleComputerSweeper(
     if (lastRun !== undefined && now - lastRun < intervalMs) return;
     lastRun = now;
     const abandonedBefore = new Date(now - ABANDONED_SUSPEND_CLAIM_MS);
+    const shardConfig = resolveShardConfig();
     const computers = await deps.prisma.computer.findMany({
       where: {
         providerRef: { not: null },
         kind: { not: "desktop" },
+        ...(shardConfig
+          ? {
+              AND: [
+                {
+                  OR: [
+                    { shard: shardConfig.shard },
+                    ...(shardConfig.isDefault ? [{ shard: null }] : []),
+                  ],
+                },
+              ],
+            }
+          : {}),
         OR: [{ state: "running" }, { state: "suspending", updatedAt: { lte: abandonedBefore } }],
       },
       select: { id: true },
@@ -945,7 +1013,10 @@ function loadComputer(prisma: PrismaClient, computerId: string) {
       controlLeaseExpiresAt: true,
       controlBotId: true,
       runningSince: true,
+      homeRevision: true,
       homeRevisionAt: true,
+      shard: true,
+      hostEpoch: true,
       updatedAt: true,
     },
   });

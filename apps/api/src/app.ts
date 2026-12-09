@@ -65,6 +65,7 @@ import {
   IntegrationProviderSettings,
   installedMessaging,
   isComposioEnabled,
+  isMessagingOwner,
   isMessagingSurfaceEnabled,
   isPipedreamEnabled,
   McpConnector,
@@ -368,7 +369,12 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const jobPool = created.pool ?? ownedJobPool;
   const shutdown = new AbortController();
   // Chat starts in the process that receives it; the worker only takes what this one can't.
-  const runs = inMemoryJobs ? undefined : new RunStarter(realtime, { signal: shutdown.signal });
+  const runs = inMemoryJobs
+    ? undefined
+    : new RunStarter(realtime, {
+        signal: shutdown.signal,
+        executeLocally: process.env.ARGO_API_RUN_EXECUTION !== "off",
+      });
   const jobs =
     inMemoryJobs ??
     new RunJobPublisher(
@@ -381,6 +387,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         prisma,
       ),
       runs!,
+      realtime,
     );
   const ticketChanges = createTicketChangeNotifier({
     boardEvents,
@@ -434,21 +441,30 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const pipedream =
     pipedreamOverride ??
     (isPipedreamEnabled(pipedreamConfig) ? new PipedreamConnector(pipedreamConfig) : undefined);
-  // This process registers the inbound sink, so it must hold Telegram's getUpdates connection.
-  const messagingPlatforms = messagingPlatformsFromEnv(env, { pollInboundMessages: true }).filter(
-    (platform) => platform.provider !== "slack" || !env.slackClientId,
-  );
+  // Only the messaging owner (default shard, or a single host) registers the
+  // inbound sink and holds Telegram's getUpdates connection; other shard APIs
+  // must not poll, take webhooks, or drain the outbox. Their runs still get
+  // messaging context below, and delivery jobs are flagged to the owner.
+  const messagingOwner = isMessagingOwner();
+  const messagingPlatforms = messagingPlatformsFromEnv(env, {
+    pollInboundMessages: messagingOwner,
+  }).filter((platform) => platform.provider !== "slack" || !env.slackClientId);
+  const legacyMessagingEnabled = isMessagingSurfaceEnabled(messagingPlatforms, {
+    deploymentModelConfigured: env.deploymentModelConfigured,
+    openSignup: env.messagingOpenSignup,
+  });
+  const messagingConfigured =
+    legacyMessagingEnabled || Boolean(env.slackClientId && env.slackClientSecret);
   const legacyMessaging =
     messagingOverride ??
-    (isMessagingSurfaceEnabled(messagingPlatforms, {
-      deploymentModelConfigured: env.deploymentModelConfigured,
-      openSignup: env.messagingOpenSignup,
-    })
+    (messagingOwner && legacyMessagingEnabled
       ? new ChatSdkMessagingSurface(messagingPlatforms)
       : undefined);
   const { messaging, installations: messagingInstallations } = messagingOverride
     ? { messaging: messagingOverride, installations: undefined }
-    : installedMessaging(prisma, secrets, env, legacyMessaging, jobs);
+    : messagingOwner
+      ? installedMessaging(prisma, secrets, env, legacyMessaging, jobs)
+      : { messaging: undefined, installations: undefined };
   const configuredEmail = emailOverride ?? configuredEmailProvider(env);
   const localEmailEmulator =
     !configuredEmail && env.emailEmulator
@@ -672,7 +688,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     phoneCallsEnabled: env.phoneCallsEnabled,
     phoneCallRingSeconds: env.phoneCallRingSeconds,
     phoneCallCooldownMinutes: env.phoneCallCooldownMinutes,
-    messaging: messaging ? createMessagingContextLoader(prisma) : undefined,
+    messaging: messaging || messagingConfigured ? createMessagingContextLoader(prisma) : undefined,
     web: createWebProvider(),
     cloudAgent,
     userDevices: userDevicesOverride ?? userDevices,
@@ -1005,6 +1021,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         actor,
         sessionId: session?.sessionId,
         signal: c.req.raw.signal,
+        headers: c.req.raw.headers,
         // Same user in the same space, so leaving the space also ends a stream.
         // A database failure rejects this check; only a missing membership is unauthorized.
         stillAuthorized: async () => {
@@ -1040,7 +1057,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     sessionActor,
   );
   mountWebhookHttpRoutes(app, { prisma, secrets, events, jobs });
-  if (env.inbox) mountBotInboxRoute(app, { prisma, events, jobs }, env.inbox);
+  if (env.inbox && messagingOwner) mountBotInboxRoute(app, { prisma, events, jobs }, env.inbox);
   if (billing && billingProvider) {
     mountBillingRoutes(app, {
       billing,
