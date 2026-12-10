@@ -512,7 +512,13 @@ export async function sleepComputerIfIdle(
   }
   if (runHeld || takeoverHeldUntil || (await backgroundHolds())) {
     // Recheck when the takeover grace ends so the computer sleeps on time.
-    scheduleComputerSleep(deps.jobs, computerId, takeoverHeldUntil ?? undefined, undefined, rebalanceTo);
+    scheduleComputerSleep(
+      deps.jobs,
+      computerId,
+      takeoverHeldUntil ?? undefined,
+      undefined,
+      rebalanceTo,
+    );
     try {
       await deps.sandbox.keepAlive?.(ref);
     } catch (error) {
