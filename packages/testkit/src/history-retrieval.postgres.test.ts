@@ -239,6 +239,11 @@ describe.skipIf(!enabled)("history retrieval through executor", () => {
         }),
       });
       expect(signup.status).toBeLessThan(400);
+      // Bot creation requires a verified email; this fixture is a verified user.
+      await db.user.updateMany({
+        where: { email: { startsWith: "history-" } },
+        data: { emailVerified: true },
+      });
       const cookie = sessionCookieHeader(signup);
       const rpc = async <T>(procedure: string, input: unknown): Promise<T> => {
         const response = await handles.app.request(`/rpc/${procedure}`, {
