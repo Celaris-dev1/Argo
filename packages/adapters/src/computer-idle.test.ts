@@ -1879,6 +1879,7 @@ function idleHarness(
       }),
     },
     computer: {
+      groupBy: vi.fn(async () => [{ shard: null, _count: { _all: 5 } }]),
       findFirst: vi.fn(async () => ({
         state: "running",
         restorePending: false,
