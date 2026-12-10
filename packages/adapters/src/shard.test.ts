@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   assignShard,
   assignShardOnSleep,
+  assignSleepShard,
   claimShardTakeover,
   computerShardOwner,
   forbiddenShardFlags,
@@ -104,6 +105,44 @@ describe("shard affinity", () => {
       assignShardOnSleep(prisma, { id: "computer-1", shard: "i", hostEpoch: 4 }, cfg, "z"),
     ).resolves.toBeUndefined();
     expect(updateMany).toHaveBeenCalledOnce();
+  });
+  it("sleep assignment honors the assign pool, scout exclusion, and owner pin", async () => {
+    const policyCfg = resolveShardConfig({
+      ARGO_SHARD: "i",
+      ARGO_SHARDS: "i,k,n,p,s",
+      ARGO_ASSIGN_SHARDS: "k,n,p",
+      ARGO_SCOUT_SHARD: "s",
+      ARGO_PINNED_SHARD: "i",
+      ARGO_PINNED_SHARD_USER_IDS: "user-owner",
+    })!;
+    for (let i = 0; i < 500; i++) {
+      expect(["k", "n", "p"]).toContain(assignSleepShard(`computer-${i}`, policyCfg, "user-1"));
+      expect(["k", "n", "p"]).toContain(assignShard(`bot:bot-${i}`, policyCfg, "user-1"));
+      expect(assignSleepShard(`computer-${i}`, policyCfg, "user-owner")).toBe("i");
+      expect(assignShard(`bot:bot-${i}`, policyCfg, "user-owner")).toBe("i");
+    }
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const prisma = { computer: { updateMany } } as never;
+    await expect(
+      assignShardOnSleep(
+        prisma,
+        { id: "computer-1", shard: null, hostEpoch: 0, userId: "user-owner" },
+        policyCfg,
+      ),
+    ).resolves.toBe("i");
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { shard: "i", hostEpoch: { increment: 1 } } }),
+    );
+    // An already-sharded computer is never moved by the pin.
+    updateMany.mockClear();
+    await expect(
+      assignShardOnSleep(
+        prisma,
+        { id: "computer-1", shard: "k", hostEpoch: 0, userId: "user-owner" },
+        policyCfg,
+      ),
+    ).resolves.toBeUndefined();
+    expect(updateMany).not.toHaveBeenCalled();
   });
   it("messaging owner is the default shard, or any single host", () => {
     expect(isMessagingOwner({})).toBe(true);

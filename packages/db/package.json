@@ -8,6 +8,11 @@
       "types": "./src/index.ts",
       "development": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./shard-assignment": {
+      "types": "./src/shard-assignment.ts",
+      "development": "./src/shard-assignment.ts",
+      "default": "./src/shard-assignment.ts"
     }
   },
   "scripts": {

@@ -1036,15 +1036,20 @@ export function sleepDeferReason(error: unknown): string | undefined {
  */
 export function rebalanceTargets(
   loads: Map<string, number>,
-  config: Pick<ShardConfig, "shard" | "shards">,
+  config: Pick<ShardConfig, "shard" | "shards"> & {
+    assignment?: ShardConfig["assignment"];
+  },
 ): string[] {
-  const total = config.shards.reduce((sum, shard) => sum + (loads.get(shard) ?? 0), 0);
+  // Fair share is over the general-assignment pool (plus this host if it is
+  // outside that pool); a reserved scout shard neither receives targets nor
+  // dilutes the share.
+  const pool = config.assignment?.assignShards ?? config.shards;
+  const members = pool.includes(config.shard) ? pool : [...pool, config.shard];
+  const total = members.reduce((sum, shard) => sum + (loads.get(shard) ?? 0), 0);
   const own = loads.get(config.shard) ?? 0;
-  const fair = Math.ceil(total / config.shards.length);
+  const fair = Math.ceil(total / members.length);
   const least = Math.min(
-    ...config.shards
-      .filter((shard) => shard !== config.shard)
-      .map((shard) => loads.get(shard) ?? 0),
+    ...pool.filter((shard) => shard !== config.shard).map((shard) => loads.get(shard) ?? 0),
   );
   if (own <= 4 || own <= fair || own <= least + 1) return [];
   const virtual = new Map(loads);

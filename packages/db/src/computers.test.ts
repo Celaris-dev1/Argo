@@ -250,11 +250,25 @@ const baseInput = {
 
 const savedEnv = process.env.SANDBOX_MAX_COMPUTERS_PER_USER;
 const savedBotEnv = process.env.ARGO_MAX_BOTS_PER_USER;
+const SHARD_ENV_KEYS = [
+  "ARGO_SHARD",
+  "ARGO_SHARDS",
+  "ARGO_ASSIGN_SHARDS",
+  "ARGO_SCOUT_SHARD",
+  "ARGO_PINNED_SHARD",
+  "ARGO_PINNED_SHARD_USER_IDS",
+] as const;
+const savedShardEnv = new Map(SHARD_ENV_KEYS.map((key) => [key, process.env[key]]));
 afterEach(() => {
   if (savedBotEnv === undefined) delete process.env.ARGO_MAX_BOTS_PER_USER;
   else process.env.ARGO_MAX_BOTS_PER_USER = savedBotEnv;
   if (savedEnv === undefined) delete process.env.SANDBOX_MAX_COMPUTERS_PER_USER;
   else process.env.SANDBOX_MAX_COMPUTERS_PER_USER = savedEnv;
+  for (const key of SHARD_ENV_KEYS) {
+    const saved = savedShardEnv.get(key);
+    if (saved === undefined) delete process.env[key];
+    else process.env[key] = saved;
+  }
   vi.restoreAllMocks();
 });
 
@@ -413,6 +427,32 @@ describe("ensureComputerRecord", () => {
     await prisma.bot.update({ where: { id: "bot-1" }, data: { computerId: dedicated.id } });
     expect(state.inUse).toBe(1);
     expect(refs.get("team:space-1:user-1")?.size).toBe(0);
+  });
+});
+
+describe("new computer shard assignment", () => {
+  const base = { ARGO_SHARD: "i", ARGO_SHARDS: "i,k,n,p,s" };
+
+  it("assigns a new computer the pinned shard and never the scout shard", async () => {
+    Object.assign(process.env, base, {
+      ARGO_ASSIGN_SHARDS: "k,n,p",
+      ARGO_SCOUT_SHARD: "s",
+      ARGO_PINNED_SHARD: "i",
+      ARGO_PINNED_SHARD_USER_IDS: "user-owner",
+    });
+    const createdShard = async (userId: string, botId: string) => {
+      const prisma = fakePrisma(0, false);
+      await ensureComputerRecord(prisma, { ...baseInput, userId, botId });
+      const upsert = prisma.computer.upsert as unknown as {
+        mock: { calls: [{ create: { shard?: string } }][] };
+      };
+      return upsert.mock.calls[0]![0].create.shard;
+    };
+    await expect(createdShard("user-owner", "bot-owner")).resolves.toBe("i");
+    for (let i = 0; i < 50; i++)
+      await expect(createdShard("user-1", `bot-${i}`)).resolves.toSatisfy((shard: string) =>
+        ["k", "n", "p"].includes(shard),
+      );
   });
 });
 

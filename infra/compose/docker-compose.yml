@@ -13,6 +13,10 @@ x-app-environment: &app-environment
   DB_KEY_POOL_MAX:
   ARGO_SHARD:
   ARGO_SHARDS:
+  ARGO_ASSIGN_SHARDS:
+  ARGO_SCOUT_SHARD:
+  ARGO_PINNED_SHARD:
+  ARGO_PINNED_SHARD_USER_IDS:
   ARGO_SHARD_PEER_URLS:
   ARGO_MESSAGING_OWNER:
   ARGO_EVICT_DOCKER_HOME:
@@ -277,6 +281,7 @@ x-app-environment: &app-environment
   https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}
   no_proxy: ${no_proxy:-${NO_PROXY:-}}
   ARGO_COMPUTER_HEADLESS:
+  SANDBOX_SUPERVISOR_REMOTE_HOME:
 
 services:
   postgres:

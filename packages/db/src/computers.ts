@@ -3,6 +3,7 @@ import type { ComputerMode } from "@argo/contracts";
 import type { PrismaClient } from "./client.js";
 import { Prisma } from "./client.js";
 import { runAsSystem, runAsSystemInTransaction } from "./row-security.js";
+import { pickAssignedShard, resolveShardAssignmentPolicy } from "./shard-assignment.js";
 import { withTransactionRetry } from "./transaction-retry.js";
 
 export type { ComputerMode } from "@argo/contracts";
@@ -248,16 +249,8 @@ export async function expireComputerExecutionLeases(
   });
 }
 
-function assignComputerShard(scopeKey: string): string | undefined {
-  const shard = process.env.ARGO_SHARD?.trim();
-  if (!shard) return undefined;
-  const shards = (process.env.ARGO_SHARDS ?? shard)
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  let hash = 0;
-  for (let i = 0; i < scopeKey.length; i++) hash = (hash * 31 + scopeKey.charCodeAt(i)) >>> 0;
-  return shards[hash % shards.length] ?? shard;
+function assignComputerShard(scopeKey: string, userId: string): string | undefined {
+  return pickAssignedShard(scopeKey, resolveShardAssignmentPolicy(), userId);
 }
 
 function upsertComputerRecord(
@@ -280,7 +273,7 @@ function upsertComputerRecord(
       scopeKey,
       homeKey: computerHomeKey(input),
       kind: input.kind,
-      shard: assignComputerShard(scopeKey),
+      shard: assignComputerShard(scopeKey, input.userId),
     },
     update: {},
   });

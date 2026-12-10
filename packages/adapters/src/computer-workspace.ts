@@ -41,9 +41,25 @@ const FREE_DISK_CHECK_BYTES = 256 * 1024 * 1024;
 /** Disk a file costs beyond its contents, so many small files still trigger the check. */
 const FILE_DISK_OVERHEAD_BYTES = 4096;
 
+/**
+ * The supervisor runs on another host (e.g. a bwrap shard reached over a tunnel), so its
+ * homes are not this worker's home directory: checkpoint/restore must export/import through
+ * the supervisor's files API instead of treating the worker's local copy as the live home.
+ * Set SANDBOX_SUPERVISOR_REMOTE_HOME=1 on the worker and on that supervisor; default off
+ * keeps the same-host Docker behaviour.
+ */
+export function supervisorRemoteHome(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return /^(1|true|yes|on)$/i.test(env.SANDBOX_SUPERVISOR_REMOTE_HOME ?? "");
+}
+
 /** Docker computers mount the server's home directory, whichever store keeps it. */
-export function mountsServerHome(kind: string) {
-  return kind === "docker";
+export function mountsServerHome(
+  kind: string,
+  env: Record<string, string | undefined> = process.env,
+) {
+  return kind === "docker" && !supervisorRemoteHome(env);
 }
 
 /** The computer already reads and writes the server's home directory, so there is nothing to copy. */
@@ -421,7 +437,7 @@ export async function checkpointRunComputerWorkspace(
   computer: ComputerRef,
   context: AdapterContext,
 ): Promise<string | undefined> {
-  if (computerRecord.scope !== "team" || computer.kind === "docker") {
+  if (computerRecord.scope !== "team" || mountsServerHome(computer.kind)) {
     return checkpointAndRecordComputerWorkspace(deps, computerRecord, computer, context);
   }
   const now = new Date();
