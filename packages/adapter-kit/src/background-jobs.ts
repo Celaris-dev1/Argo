@@ -135,6 +135,9 @@ export function computerSleepJob(
     payload: rebalanceTo ? { computerId, rebalanceTo } : { computerId },
     availableAt,
     replaceKey: computerSleepJobKey(computerId),
+    // Rebalance sleeps jump the idle-check backlog, which can hold thousands
+    // of due checks for computers that are no longer running.
+    ...(rebalanceTo ? { priority: -10 } : {}),
   };
 }
 

@@ -72,6 +72,7 @@ export class GraphileJobPublisher implements JobPublisher {
       runAt: job.availableAt,
       jobKey: job.replaceKey,
       maxAttempts: job.maxAttempts,
+      priority: job.priority,
       ...(jobKeyMode ? { jobKeyMode } : {}),
       // Each delivery drains the whole outbox, and a reply still being sent does not hold
       // back the next reply to the same conversation, so drains run one at a time.
