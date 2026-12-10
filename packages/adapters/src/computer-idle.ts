@@ -510,7 +510,14 @@ export async function sleepComputerIfIdle(
   ) {
     return;
   }
-  if (runHeld || takeoverHeldUntil || (await backgroundHolds())) {
+  const backgroundHeld = !runHeld && !takeoverHeldUntil && (await backgroundHolds());
+  if (runHeld || takeoverHeldUntil || backgroundHeld) {
+    if (rebalanceTo)
+      getLogger().info("computer.rebalance_held", {
+        "computer.id": computerId,
+        shard: rebalanceTo,
+        reason: runHeld ? "run" : takeoverHeldUntil ? "takeover" : "background",
+      });
     // Recheck when the takeover grace ends so the computer sleeps on time.
     scheduleComputerSleep(
       deps.jobs,
