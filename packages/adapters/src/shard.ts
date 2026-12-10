@@ -110,7 +110,7 @@ export async function shardLoads(
 /** The least-loaded shard, optionally excluding one; ties keep config order. */
 export function leastLoadedShard(
   loads: Map<string, number>,
-  config: ShardConfig,
+  config: Pick<ShardConfig, "shards">,
   exclude?: string,
 ): string | undefined {
   let best: string | undefined;

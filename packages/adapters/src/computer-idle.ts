@@ -31,6 +31,7 @@ import { checkpointComputerWorkspace } from "./computer-workspace.js";
 import { HomeSaveConflictError, ObjectAgentHomeStore } from "./home-object-store.js";
 import { sandboxAllowanceUsedUp } from "./sandbox-allowance.js";
 import { isSandboxDamagedError, isSandboxGoneError } from "./sandbox-errors.js";
+import type { ShardConfig } from "./shard.js";
 import {
   assignShardOnSleep,
   leastLoadedShard,
@@ -1019,7 +1020,7 @@ export function sleepDeferReason(error: unknown): string | undefined {
  */
 export function rebalanceTargets(
   loads: Map<string, number>,
-  config: { shard: string; shards: string[] },
+  config: Pick<ShardConfig, "shard" | "shards">,
 ): string[] {
   const total = config.shards.reduce((sum, shard) => sum + (loads.get(shard) ?? 0), 0);
   const own = loads.get(config.shard) ?? 0;

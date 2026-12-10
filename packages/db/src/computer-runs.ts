@@ -5,6 +5,7 @@ import type { PrismaClient } from "./generated/prisma/client.js";
  * How a computer run ended.
  * - `stopped`: stopped on request (the stop button, a computer switch, an archived bot).
  * - `idle` / `active_limit`: idle shutdown, or the cap on one continuous stretch.
+ * - `rebalance`: checkpointed and stopped so its next wake lands on a less loaded shard.
  * - `allowance`: its organization spent the month's computer allowance.
  * - `replaced`: torn down by update, recovery or reset; the replacement starts a new run.
  * - `gone`: the provider had already stopped or lost the sandbox.
@@ -20,6 +21,7 @@ export type ComputerRunEnd =
   | "idle"
   | "active_limit"
   | "allowance"
+  | "rebalance"
   | "replaced"
   | "gone"
   | "deleted"

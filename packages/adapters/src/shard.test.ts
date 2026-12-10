@@ -88,7 +88,9 @@ describe("shard affinity", () => {
     expect(updateMany.mock.calls[0]![0].where.homeStorageRevision).toEqual({ not: null });
   });
   it("rebalance target moves an already-sharded computer, CAS on its shard", async () => {
-    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const updateMany = vi.fn(async (_args: { where: { shard: string | null } }) => ({
+      count: 1,
+    }));
     const prisma = { computer: { updateMany } } as never;
     await expect(
       assignShardOnSleep(prisma, { id: "computer-1", shard: "i", hostEpoch: 4 }, cfg, "n"),
