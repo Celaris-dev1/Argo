@@ -135,7 +135,6 @@ describeIntegration("agent import", () => {
     });
     app = handles.app;
     db = asSystem(handles.prisma);
-    testDb = db;
     stop = handles.stop;
   });
 
@@ -1216,8 +1215,6 @@ describeIntegration("agent import", () => {
   });
 });
 
-let testDb: PrismaClient;
-
 async function signup(app: App, email: string, name: string) {
   const response = await app.request("/api/auth/sign-up/email", {
     method: "POST",
@@ -1225,11 +1222,6 @@ async function signup(app: App, email: string, name: string) {
     body: JSON.stringify({ email, password: "test-password-123", name }),
   });
   expect(response.status).toBeLessThan(400);
-  // Bot creation requires a verified email; these fixtures are verified users.
-  await testDb.user.updateMany({
-    where: { email: email.toLowerCase() },
-    data: { emailVerified: true },
-  });
   return sessionCookieHeader(response);
 }
 

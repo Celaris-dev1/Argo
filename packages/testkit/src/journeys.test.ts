@@ -39,14 +39,6 @@ process.env.AGENT_RUNTIME = "scripted";
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
 const describeJourneys = hasDb ? describe : describe.skip;
 let botIntroHarness: BotIntroHarness | undefined;
-let testDb: {
-  user: {
-    updateMany: (args: {
-      where: { email: string };
-      data: { emailVerified: boolean };
-    }) => Promise<unknown>;
-  };
-};
 
 describeJourneys("required product journeys", () => {
   let app: App;
@@ -145,7 +137,6 @@ describeJourneys("required product journeys", () => {
       connectors: [connector],
     });
     app = handles.app;
-    testDb = handles.prisma;
     stop = handles.stop;
     prisma = asSystem(handles.prisma);
     appPrisma = handles.prisma;
@@ -4021,11 +4012,6 @@ async function signup(app: App, email: string, name: string) {
   if (res.status >= 400) {
     throw new Error(`signup failed ${res.status}: ${await res.text()}`);
   }
-  // Bot creation requires a verified email; these fixtures are verified users.
-  await testDb.user.updateMany({
-    where: { email: email.toLowerCase() },
-    data: { emailVerified: true },
-  });
   // New accounts never ask; these journeys start in Ask mode and opt out with runWithoutAsking.
   const cookie = sessionCookieHeader(res);
   await rpc(app, cookie, "autoReview/set", { mode: "ask" });

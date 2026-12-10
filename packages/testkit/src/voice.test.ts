@@ -18,14 +18,6 @@ process.env.AGENT_RUNTIME = "scripted";
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
 const describeVoice = hasDb ? describe : describe.skip;
 let botIntroHarness: BotIntroHarness | undefined;
-let testDb: {
-  user: {
-    updateMany: (args: {
-      where: { email: string };
-      data: { emailVerified: boolean };
-    }) => Promise<unknown>;
-  };
-};
 
 describeVoice("voice credentials and speech HTTP", () => {
   let app: App;
@@ -43,7 +35,6 @@ describeVoice("voice credentials and speech HTTP", () => {
       agentRuntime: "scripted",
     });
     app = handles.app;
-    testDb = handles.prisma;
     prisma = asSystem(handles.prisma);
     stop = handles.stop;
     botIntroHarness = handles;
@@ -209,11 +200,6 @@ async function signup(app: App, email: string, name: string) {
     body: JSON.stringify({ email, password: "test-password-123", name }),
   });
   expect(response.status).toBeLessThan(400);
-  // Bot creation requires a verified email; these fixtures are verified users.
-  await testDb.user.updateMany({
-    where: { email: email.toLowerCase() },
-    data: { emailVerified: true },
-  });
   return sessionCookieHeader(response);
 }
 

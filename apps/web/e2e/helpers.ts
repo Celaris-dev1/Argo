@@ -63,25 +63,6 @@ export async function completeOnboarding(page: Page, testInfo?: TestInfo) {
   }
 }
 
-/** Bot creation requires a verified email; E2E fixtures are verified users. */
-async function markFixtureVerified(email: string) {
-  if (!process.env.DATABASE_URL) return;
-  const { createDb } = await import("../../../packages/db/src/index");
-  const { prisma: db, pool } = createDb(process.env.DATABASE_URL);
-  try {
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const updated = await db.user.updateMany({
-        where: { email: email.toLowerCase() },
-        data: { emailVerified: true },
-      });
-      if (updated.count > 0) return;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  } finally {
-    await pool.end();
-  }
-}
-
 /**
  * Creates the account through the auth API, as the sign-up form does, and opens
  * the page the form would land on. Passing testInfo goes through the form to
@@ -103,7 +84,6 @@ export async function signup(
     headers: { origin: new URL(baseURL).origin },
   });
   if (!response.ok()) throw new Error(`sign-up ${response.status()}: ${await response.text()}`);
-  await markFixtureVerified(email);
   const verify = signupRequiresEmailVerification(await response.json());
   await page.goto(verify ? "/sign-up?verify=email" : "/onboarding");
 }
@@ -122,7 +102,6 @@ export async function signupThroughForm(
   await page.getByPlaceholder("Your email address").fill(email);
   await page.getByPlaceholder("Password").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await markFixtureVerified(email);
 }
 
 /** Opens Integrations' add menu and picks one of its custom sources. */

@@ -3,12 +3,10 @@ import type { PrismaClient } from "./client.js";
 import {
   assertBotQuota,
   assertComputerQuotaForRestore,
-  assertEmailVerifiedForBotCreation,
   BotLimitError,
   ComputerLimitError,
   computerHomeKey,
   computerScopeKey,
-  EmailVerificationRequiredError,
   ensureComputerRecord,
   resolveMaxBotsPerUser,
   resolveMaxComputersPerUser,
@@ -582,36 +580,5 @@ describe("bot quota", () => {
     } finally {
       delete process.env.ARGO_QUOTA_EXEMPT_USER_IDS;
     }
-  });
-});
-
-describe("email verification gate for bot creation", () => {
-  const fakeDb = (emailVerified: boolean | null, authAccounts: number) =>
-    ({
-      user: {
-        findUnique: vi.fn(async () => (emailVerified === null ? null : { emailVerified })),
-      },
-      account: { count: vi.fn(async () => authAccounts) },
-    }) as never;
-
-  it("refuses an unverified auth signup", async () => {
-    await expect(assertEmailVerifiedForBotCreation(fakeDb(false, 1), "user-1")).rejects.toThrow(
-      EmailVerificationRequiredError,
-    );
-    await expect(assertEmailVerifiedForBotCreation(fakeDb(false, 1), "user-1")).rejects.toThrow(
-      /Verify your email before creating a bot/,
-    );
-  });
-
-  it("allows verified users, including provider-verified OAuth", async () => {
-    await expect(
-      assertEmailVerifiedForBotCreation(fakeDb(true, 1), "user-1"),
-    ).resolves.toBeUndefined();
-  });
-
-  it("allows synthetic messaging identities with no auth account", async () => {
-    await expect(
-      assertEmailVerifiedForBotCreation(fakeDb(false, 0), "user-1"),
-    ).resolves.toBeUndefined();
   });
 });

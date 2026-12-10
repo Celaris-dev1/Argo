@@ -114,34 +114,6 @@ export class BotLimitError extends Error {
   }
 }
 
-export class EmailVerificationRequiredError extends Error {
-  constructor() {
-    super("Verify your email before creating a bot, then try again.");
-    this.name = "EmailVerificationRequiredError";
-  }
-}
-
-/**
- * A bot comes with a computer, so creating one requires a proven mailbox:
- * disposable-address signups otherwise farm free computers at scale. Only
- * accounts that signed up through auth are gated — synthetic messaging
- * identities have no auth account row (their address was proven by the
- * platform webhook) and keep their auto-created bot. OAuth sign-ins whose
- * provider verified the address arrive with emailVerified already true.
- */
-export async function assertEmailVerifiedForBotCreation(
-  db: Pick<Prisma.TransactionClient, "user" | "account">,
-  userId: string,
-): Promise<void> {
-  const user = await db.user.findUnique({
-    where: { id: userId },
-    select: { emailVerified: true },
-  });
-  if (!user || user.emailVerified) return;
-  const authAccounts = await db.account.count({ where: { userId } });
-  if (authAccounts > 0) throw new EmailVerificationRequiredError();
-}
-
 /**
  * Refuses one more live bot past ARGO_MAX_BOTS_PER_USER. Every bot counts, including ones
  * other bots create: each can run on its own. Holds the user's quota lock until the
