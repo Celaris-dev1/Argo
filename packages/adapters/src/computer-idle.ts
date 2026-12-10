@@ -351,6 +351,7 @@ export function scheduleComputerSleep(
   computerId: string,
   notAfter?: Date,
   notBefore?: Date,
+  rebalanceTo?: string,
 ): void {
   if (!computerId || !computerIdleSleepEnabled()) return;
   const idleAt = Date.now() + sandboxIdleMs();
@@ -358,7 +359,7 @@ export function scheduleComputerSleep(
     notAfter ? Math.min(idleAt, notAfter.getTime()) : idleAt,
     notBefore?.getTime() ?? 0,
   );
-  jobs.enqueue(computerSleepJob(computerId, new Date(at))).catch((error) => {
+  jobs.enqueue(computerSleepJob(computerId, new Date(at), rebalanceTo)).catch((error) => {
     // The idle sweeper queues a fresh check for every running computer.
     getLogger().warn("computer.sleep_schedule_failed", { "computer.id": computerId, error });
   });
@@ -511,7 +512,7 @@ export async function sleepComputerIfIdle(
   }
   if (runHeld || takeoverHeldUntil || (await backgroundHolds())) {
     // Recheck when the takeover grace ends so the computer sleeps on time.
-    scheduleComputerSleep(deps.jobs, computerId, takeoverHeldUntil ?? undefined);
+    scheduleComputerSleep(deps.jobs, computerId, takeoverHeldUntil ?? undefined, undefined, rebalanceTo);
     try {
       await deps.sandbox.keepAlive?.(ref);
     } catch (error) {
@@ -541,7 +542,7 @@ export async function sleepComputerIfIdle(
     data: { state: "suspending", updatedAt: checkpointedAt },
   });
   if (recorded.count !== 1) {
-    scheduleComputerSleep(deps.jobs, computerId);
+    scheduleComputerSleep(deps.jobs, computerId, undefined, undefined, rebalanceTo);
     return;
   }
   const suspensionClaim = {
@@ -579,7 +580,7 @@ export async function sleepComputerIfIdle(
         where: suspensionClaim,
         data: { state: "running" },
       });
-      scheduleComputerSleep(deps.jobs, computerId);
+      scheduleComputerSleep(deps.jobs, computerId, undefined, undefined, rebalanceTo);
       return;
     }
   } catch (error) {
@@ -617,7 +618,7 @@ export async function sleepComputerIfIdle(
         where: suspensionClaim,
         data: { state: "running" },
       });
-      scheduleComputerSleep(deps.jobs, computerId, undefined, rateLimitEnds(error));
+      scheduleComputerSleep(deps.jobs, computerId, undefined, rateLimitEnds(error), rebalanceTo);
       if (deferSleep(error, computer)) {
         if (error instanceof WorkspaceTooLargeError)
           await announceUnsavedHome(deps, computer, error);
@@ -646,6 +647,8 @@ export async function sleepComputerIfIdle(
       deps.jobs,
       computerId,
       activeAfterCheckpoint ? undefined : (takeoverAfterCheckpoint ?? undefined),
+      undefined,
+      rebalanceTo,
     );
     if (backgroundAfterCheckpoint) await deps.sandbox.keepAlive?.(ref);
     return;
@@ -659,7 +662,7 @@ export async function sleepComputerIfIdle(
       where: suspensionClaim,
       data: { state: "running" },
     });
-    scheduleComputerSleep(deps.jobs, computerId);
+    scheduleComputerSleep(deps.jobs, computerId, undefined, undefined, rebalanceTo);
     return;
   }
 
@@ -672,7 +675,7 @@ export async function sleepComputerIfIdle(
       where: suspensionClaim,
       data: { state: "running" },
     });
-    scheduleComputerSleep(deps.jobs, computerId, undefined, rateLimitEnds(error));
+    scheduleComputerSleep(deps.jobs, computerId, undefined, rateLimitEnds(error), rebalanceTo);
     if (deferSleep(error, computer)) {
       if (error instanceof WorkspaceTooLargeError) await announceUnsavedHome(deps, computer, error);
       return;
