@@ -22,11 +22,19 @@
  *      its previous stored revision rather than the dead host's disk.
  */
 import type { PrismaClient } from "@argo/db";
+import type { ShardAssignmentPolicy } from "@argo/db/shard-assignment";
+import {
+  pickAssignedShard,
+  pickAssignedSleepShard,
+  resolveShardAssignmentPolicy,
+} from "@argo/db/shard-assignment";
 
 export interface ShardConfig {
   shard: string;
   shards: string[];
   isDefault: boolean;
+  /** General-assignment pool, scout exclusion, and owner pin; see @argo/db. */
+  assignment: ShardAssignmentPolicy;
 }
 
 export function resolveShardConfig(
@@ -34,12 +42,9 @@ export function resolveShardConfig(
 ): ShardConfig | undefined {
   const shard = env.ARGO_SHARD?.trim();
   if (!shard) return undefined;
-  const shards = (env.ARGO_SHARDS ?? shard)
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (!shards.includes(shard)) shards.unshift(shard);
-  return { shard, shards, isDefault: shards[0] === shard };
+  const assignment = resolveShardAssignmentPolicy(env)!;
+  const { shards } = assignment;
+  return { shard, shards, isDefault: shards[0] === shard, assignment };
 }
 
 export function ownsComputerShard(
@@ -69,12 +74,18 @@ export function forbiddenShardFlags(config: ShardConfig | undefined): string[] {
   return config.shards.filter((s) => s !== config.shard).map((s) => `shard:${s}`);
 }
 
-/** Deterministic assignment for a new computer across the configured shards. */
-export function assignShard(scopeKey: string, config: ShardConfig | undefined): string | undefined {
-  if (!config) return undefined;
-  let hash = 0;
-  for (let i = 0; i < scopeKey.length; i++) hash = (hash * 31 + scopeKey.charCodeAt(i)) >>> 0;
-  return config.shards[hash % config.shards.length];
+/**
+ * Deterministic assignment for a new computer across the general-assignment
+ * pool (ARGO_ASSIGN_SHARDS, scout shard excluded), or the pinned shard for
+ * a pinned user. New-computer creation itself assigns in @argo/db; this is
+ * the same policy for callers here.
+ */
+export function assignShard(
+  scopeKey: string,
+  config: ShardConfig | undefined,
+  userId?: string,
+): string | undefined {
+  return pickAssignedShard(scopeKey, config?.assignment, userId);
 }
 
 /**
@@ -107,18 +118,35 @@ export async function shardLoads(
   return loads;
 }
 
-/** The least-loaded shard, optionally excluding one; ties keep config order. */
+/**
+ * The least-loaded general-assignment shard, optionally excluding one; ties
+ * keep config order. Shards outside the assign pool (the scout shard) never
+ * receive a rebalance or sleep assignment.
+ */
 export function leastLoadedShard(
   loads: Map<string, number>,
-  config: Pick<ShardConfig, "shards">,
+  config: Pick<ShardConfig, "shards"> & { assignment?: ShardAssignmentPolicy },
   exclude?: string,
 ): string | undefined {
   let best: string | undefined;
-  for (const shard of config.shards) {
+  for (const shard of config.assignment?.assignShards ?? config.shards) {
     if (shard === exclude) continue;
     if (best === undefined || (loads.get(shard) ?? 0) < (loads.get(best) ?? 0)) best = shard;
   }
   return best;
+}
+
+/**
+ * Deterministic assignment for a legacy computer leaving the default shard
+ * on sleep: the general pool with the default shard weighted 10 against 30
+ * for the rest, or the pinned shard for a pinned user.
+ */
+export function assignSleepShard(
+  scopeKey: string,
+  config: ShardConfig | undefined,
+  userId?: string,
+): string | undefined {
+  return pickAssignedSleepShard(scopeKey, config?.assignment, userId);
 }
 
 /**
@@ -136,22 +164,33 @@ export function leastLoadedShard(
  */
 export async function assignShardOnSleep(
   prisma: Pick<PrismaClient, "computer">,
-  computer: { id: string; shard: string | null; hostEpoch: number },
+  computer: { id: string; shard: string | null; hostEpoch: number; userId?: string },
   config: ShardConfig | undefined = resolveShardConfig(),
   target?: string,
 ): Promise<string | undefined> {
   if (!config || config.shards.length < 2) return undefined;
   const owner = computer.shard ?? config.shards[0]!;
+  const { assignment } = config;
+  const pinned =
+    computer.userId && assignment.pinnedShard && assignment.pinnedUserIds.includes(computer.userId)
+      ? assignment.pinnedShard
+      : undefined;
   let destination: string | undefined;
   if (target !== undefined) {
-    if (!config.shards.includes(target) || target === owner) return undefined;
+    // A rebalance target must be a general-assignment shard (never the
+    // scout shard), unless it is this computer's pinned shard.
+    if (!assignment.assignShards.includes(target) && target !== pinned) return undefined;
+    if (target === owner) return undefined;
     destination = target;
   } else if (computer.shard) {
     return undefined;
+  } else if (pinned) {
+    destination = pinned;
   } else {
     destination = leastLoadedShard(await shardLoads(prisma, config), config);
+    if (!destination || destination === owner) return undefined;
   }
-  if (!destination || destination === owner) return undefined;
+  if (!destination) return undefined;
   const claimed = await prisma.computer.updateMany({
     where: {
       id: computer.id,

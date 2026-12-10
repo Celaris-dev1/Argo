@@ -24,10 +24,12 @@ import {
   checkpointRunComputerWorkspace,
   deletedTeamBotFolders,
   ensureComputerWorkspaceLayout,
+  mountsServerHome,
   removeComputerWorkspaceDirectories,
   removeDeletedBotWorkspaces,
   restoreComputerWorkspace,
   shouldSkipPortableWorkspaceFile,
+  supervisorRemoteHome,
   teamBrowserProfileName,
   WORKSPACE_SAVE_LIMITS,
 } from "./computer-workspace.js";
@@ -300,6 +302,101 @@ describe("provider-neutral computer workspace", () => {
         await replacementProvider.readFile(replacement, "notes/result.txt", context),
       ),
     ).toBe("portable");
+  });
+});
+
+describe("remote supervisor homes", () => {
+  it("is opt-in by env and only unmounts Docker computers", () => {
+    expect(supervisorRemoteHome({})).toBe(false);
+    expect(supervisorRemoteHome({ SANDBOX_SUPERVISOR_REMOTE_HOME: "0" })).toBe(false);
+    expect(supervisorRemoteHome({ SANDBOX_SUPERVISOR_REMOTE_HOME: "1" })).toBe(true);
+    expect(mountsServerHome("docker", {})).toBe(true);
+    expect(mountsServerHome("docker", { SANDBOX_SUPERVISOR_REMOTE_HOME: "1" })).toBe(false);
+    expect(mountsServerHome("e2b", {})).toBe(false);
+  });
+
+  it.each([{ remote: false }, { remote: true }])(
+    "restore/checkpoint copy through the provider only when remote=$remote",
+    async ({ remote }) => {
+      const root = await mkdtemp(path.join(tmpdir(), "argo-workspace-remote-"));
+      roots.push(root);
+      const home = new LocalAgentHomeStore(root);
+      await mkdir(path.join(root, "homes", "bot-1"), { recursive: true });
+      await home.writeFile("bot-1", "stored.txt", "stored", context);
+      const provider = new FakeSandboxProvider();
+      const computer = {
+        ...(await provider.provision({ botId: "bot-1", homePath: "/data/homes/bot-1" }, context)),
+        kind: "docker" as ComputerRef["kind"],
+      };
+      const importWorkspace = vi.spyOn(provider, "importWorkspace");
+      const exportWorkspace = vi.spyOn(provider, "exportWorkspace");
+      const revise = vi.spyOn(home, "revise");
+      vi.stubEnv("SANDBOX_SUPERVISOR_REMOTE_HOME", remote ? "1" : "0");
+      try {
+        await restoreComputerWorkspace(home, provider, "bot-1", computer, context);
+        await provider.writeFile(
+          computer,
+          { path: "live.txt", content: Buffer.from("live") },
+          context,
+        );
+        const revision = await checkpointComputerWorkspace(
+          home,
+          provider,
+          "bot-1",
+          computer,
+          context,
+        );
+        expect(revision).toMatch(/^rev-/);
+        if (remote) {
+          expect(importWorkspace).toHaveBeenCalledOnce();
+          expect(exportWorkspace).toHaveBeenCalledOnce();
+          expect(revise).not.toHaveBeenCalled();
+          // The stored home now holds what the remote computer wrote, not the stale copy.
+          expect(await home.readFile("bot-1", "live.txt", context)).toBe("live");
+          expect(
+            new TextDecoder().decode(await provider.readFile(computer, "stored.txt", context)),
+          ).toBe("stored");
+        } else {
+          expect(importWorkspace).not.toHaveBeenCalled();
+          expect(exportWorkspace).not.toHaveBeenCalled();
+          expect(revise).toHaveBeenCalledOnce();
+          await expect(home.readFile("bot-1", "live.txt", context)).rejects.toThrow();
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("takes the exclusive team checkpoint claim for a remote Docker computer", async () => {
+    const exportWorkspace = vi.fn(async function* () {});
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const deps = {
+      sandbox: { exportWorkspace },
+      home: {},
+      prisma: {
+        computer: {
+          updateMany,
+          findFirst: async () => ({ state: "running", restorePending: false, screenGeneration: 0 }),
+        },
+        botDeletion: { findMany: async () => [] },
+      },
+    };
+    vi.stubEnv("SANDBOX_SUPERVISOR_REMOTE_HOME", "1");
+    try {
+      const result = await checkpointRunComputerWorkspace(
+        deps as never,
+        { id: "team", homeKey: "team", scope: "team", spaceId: "workspace-1" },
+        { id: "remote", providerRef: "remote", kind: "docker", botId: "team" },
+        { ...context, botId: "writer" },
+      );
+      // Another run holds the computer, so the remote export defers instead of racing it.
+      expect(result).toBeUndefined();
+      expect(updateMany).toHaveBeenCalledOnce();
+      expect(exportWorkspace).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
