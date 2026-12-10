@@ -354,7 +354,7 @@ export function scheduleComputerSleep(
   rebalanceTo?: string,
 ): void {
   if (!computerId || !computerIdleSleepEnabled()) return;
-  const idleAt = Date.now() + sandboxIdleMs();
+  const idleAt = Date.now() + (rebalanceTo ? Math.min(sandboxIdleMs(), 120_000) : sandboxIdleMs());
   const at = Math.max(
     notAfter ? Math.min(idleAt, notAfter.getTime()) : idleAt,
     notBefore?.getTime() ?? 0,
@@ -1151,7 +1151,7 @@ export function createIdleComputerSweeper(
         ),
       ...rebalanceOrder.map((computerId, index) =>
         deps.jobs.enqueue(
-          computerSleepJob(computerId, new Date(now + index * 90_000), rebalance.get(computerId)),
+          computerSleepJob(computerId, new Date(now + index * 15_000), rebalance.get(computerId)),
         ),
       ),
     ]);
