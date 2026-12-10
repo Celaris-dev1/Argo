@@ -776,6 +776,8 @@ export type BackgroundJob = {
     replaceLockedBefore?: Date;
     /** Cap retried executions; omit to use the job queue's default. */
     maxAttempts?: number;
+    /** Queue priority; lower runs sooner. Omit for the default. */
+    priority?: number;
   };
 }[BackgroundJobName];
 
