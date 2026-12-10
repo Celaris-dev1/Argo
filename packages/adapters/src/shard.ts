@@ -78,60 +78,94 @@ export function assignShard(scopeKey: string, config: ShardConfig | undefined): 
 }
 
 /**
- * Deterministic assignment for a legacy computer leaving the default shard on
- * sleep. The default shard keeps a small share (weight 10 against 30 for
- * every other shard) because the legacy tail already lives there; the rest
- * spreads evenly over the other shards.
+ * Running load per shard: computers up now, plus ones suspended in the last
+ * two hours. The recent suspensions count because a rebalance assigns a
+ * batch of sleeping computers at once; counting only running rows would send
+ * the whole batch to whichever shard looked emptiest first. Legacy null rows
+ * count against the default shard.
  */
-export function assignSleepShard(
-  scopeKey: string,
-  config: ShardConfig | undefined,
-): string | undefined {
-  if (!config || config.shards.length < 2) return undefined;
-  let hash = 0;
-  for (let i = 0; i < scopeKey.length; i++) hash = (hash * 31 + scopeKey.charCodeAt(i)) >>> 0;
-  const weights = config.shards.map((_, index) => (index === 0 ? 10 : 30));
-  let pick = hash % weights.reduce((sum, weight) => sum + weight, 0);
-  for (let i = 0; i < config.shards.length; i++) {
-    pick -= weights[i]!;
-    if (pick < 0) return config.shards[i];
+export async function shardLoads(
+  prisma: Pick<PrismaClient, "computer">,
+  config: ShardConfig,
+  now: Date = new Date(),
+): Promise<Map<string, number>> {
+  const loads = new Map(config.shards.map((shard) => [shard, 0]));
+  const rows = await prisma.computer.groupBy({
+    by: ["shard"],
+    where: {
+      OR: [
+        { state: { in: ["running", "booting", "suspending"] } },
+        { state: "suspended", updatedAt: { gt: new Date(now.getTime() - 2 * 60 * 60 * 1000) } },
+      ],
+    },
+    _count: { _all: true },
+  });
+  for (const row of rows) {
+    const owner = row.shard ?? config.shards[0]!;
+    if (loads.has(owner)) loads.set(owner, loads.get(owner)! + row._count._all);
   }
-  return config.shards[config.shards.length - 1];
+  return loads;
+}
+
+/** The least-loaded shard, optionally excluding one; ties keep config order. */
+export function leastLoadedShard(
+  loads: Map<string, number>,
+  config: ShardConfig,
+  exclude?: string,
+): string | undefined {
+  let best: string | undefined;
+  for (const shard of config.shards) {
+    if (shard === exclude) continue;
+    if (best === undefined || (loads.get(shard) ?? 0) < (loads.get(best) ?? 0)) best = shard;
+  }
+  return best;
 }
 
 /**
- * Give a legacy (null-shard) computer its shard once idle sleep has
- * checkpointed and suspended it, so its next wake can land on any shard
- * instead of piling back onto the default host. Only a computer whose home
- * is stored in shared object storage (`homeStorageRevision` set) may move:
- * a home that exists only on the default host's disk would start empty
- * elsewhere. Already-sharded computers are left alone. The claim CASes on
- * the suspended state, null shard, host epoch, no maintenance, and no live
- * execution lease, and bumps the epoch like a takeover, so a racing wake or
- * reassignment wins and this becomes a no-op. Returns the assigned shard.
+ * Give a computer its shard once idle sleep has checkpointed and suspended
+ * it, so its next wake lands on the least-loaded host instead of piling back
+ * onto the default. A legacy (null-shard) computer always takes a shard; an
+ * already-sharded one only moves when `target` names another shard, which is
+ * how the rebalance sweep spreads an overloaded host. Only a computer whose
+ * home is stored in shared object storage (`homeStorageRevision` set) may
+ * move: a home that exists only on one host's disk would start empty
+ * elsewhere. The claim CASes on the suspended state, the current shard, host
+ * epoch, no maintenance, and no live execution lease, and bumps the epoch
+ * like a takeover, so a racing wake or reassignment wins and this becomes a
+ * no-op. Returns the assigned shard.
  */
 export async function assignShardOnSleep(
   prisma: Pick<PrismaClient, "computer">,
   computer: { id: string; shard: string | null; hostEpoch: number },
   config: ShardConfig | undefined = resolveShardConfig(),
+  target?: string,
 ): Promise<string | undefined> {
-  if (computer.shard) return undefined;
-  const target = assignSleepShard(computer.id, config);
-  if (!target) return undefined;
+  if (!config || config.shards.length < 2) return undefined;
+  const owner = computer.shard ?? config.shards[0]!;
+  let destination: string | undefined;
+  if (target !== undefined) {
+    if (!config.shards.includes(target) || target === owner) return undefined;
+    destination = target;
+  } else if (computer.shard) {
+    return undefined;
+  } else {
+    destination = leastLoadedShard(await shardLoads(prisma, config), config);
+  }
+  if (!destination || destination === owner) return undefined;
   const claimed = await prisma.computer.updateMany({
     where: {
       id: computer.id,
       state: "suspended",
-      shard: null,
+      shard: computer.shard,
       hostEpoch: computer.hostEpoch,
       maintenanceId: null,
       executionRunId: null,
       homeStorageRevision: { not: null },
       executionLeases: { none: { expiresAt: { gt: new Date() } } },
     },
-    data: { shard: target, hostEpoch: { increment: 1 } },
+    data: { shard: destination, hostEpoch: { increment: 1 } },
   });
-  return claimed.count === 1 ? target : undefined;
+  return claimed.count === 1 ? destination : undefined;
 }
 
 /**

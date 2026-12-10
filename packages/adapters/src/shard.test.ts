@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   assignShard,
   assignShardOnSleep,
-  assignSleepShard,
   claimShardTakeover,
   computerShardOwner,
   forbiddenShardFlags,
   isMessagingOwner,
+  leastLoadedShard,
   ownsComputerShard,
   resolveShardConfig,
   shardPeerUrl,
@@ -28,34 +28,32 @@ describe("shard affinity", () => {
     expect(["i", "k", "n", "p"]).toContain(assignShard("scope-1", cfg));
     expect(assignShard("scope-1", cfg)).toBe(assignShard("scope-1", cfg));
   });
-  it("sleep assignment weights the default shard 10 against 30 for the rest", () => {
-    const counts = new Map<string, number>();
-    for (let i = 0; i < 4000; i++) {
-      const shard = assignSleepShard(`computer-${i}`, cfg)!;
-      counts.set(shard, (counts.get(shard) ?? 0) + 1);
-    }
-    // Expected shares of 100: i 10, k/n/p 30 each; allow hash variance.
-    expect(counts.get("i")).toBeGreaterThan(200);
-    expect(counts.get("i")).toBeLessThan(600);
-    for (const shard of ["k", "n", "p"]) {
-      expect(counts.get(shard)).toBeGreaterThan(1000);
-      expect(counts.get(shard)).toBeLessThan(1400);
-    }
-    expect(assignSleepShard("computer-1", cfg)).toBe(assignSleepShard("computer-1", cfg));
-    expect(assignSleepShard("computer-1", undefined)).toBeUndefined();
-    expect(
-      assignSleepShard("computer-1", resolveShardConfig({ ARGO_SHARD: "i", ARGO_SHARDS: "i" })),
-    ).toBeUndefined();
+  it("least-loaded shard wins, ties keep config order, exclusion works", () => {
+    const loads = new Map([
+      ["i", 17],
+      ["k", 1],
+      ["n", 0],
+      ["p", 3],
+    ]);
+    expect(leastLoadedShard(loads, cfg)).toBe("n");
+    expect(leastLoadedShard(loads, cfg, "n")).toBe("k");
+    expect(leastLoadedShard(new Map(), cfg)).toBe("i");
   });
   it("assigns a stored legacy computer its shard on sleep, epoch bumped", async () => {
     const updateMany = vi.fn(async () => ({ count: 1 }));
-    const prisma = { computer: { updateMany } } as never;
+    const groupBy = vi.fn(async () => [
+      { shard: null, _count: { _all: 17 } },
+      { shard: "k", _count: { _all: 1 } },
+      { shard: "p", _count: { _all: 3 } },
+    ]);
+    const prisma = { computer: { updateMany, groupBy } } as never;
     const target = await assignShardOnSleep(
       prisma,
       { id: "computer-1", shard: null, hostEpoch: 2 },
       cfg,
     );
-    expect(target).toBe(assignSleepShard("computer-1", cfg));
+    // n has no running or recently suspended computers, so it is least loaded.
+    expect(target).toBe("n");
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         id: "computer-1",
@@ -74,8 +72,9 @@ describe("shard affinity", () => {
     const updateMany = vi.fn(async (_args: { where: { homeStorageRevision?: unknown } }) => ({
       count: 0,
     }));
-    const prisma = { computer: { updateMany } } as never;
-    // Already sharded: no write is even attempted.
+    const groupBy = vi.fn(async () => [{ shard: null, _count: { _all: 9 } }]);
+    const prisma = { computer: { updateMany, groupBy } } as never;
+    // Already sharded without a rebalance target: no write is even attempted.
     await expect(
       assignShardOnSleep(prisma, { id: "computer-1", shard: "k", hostEpoch: 0 }, cfg),
     ).resolves.toBeUndefined();
@@ -87,6 +86,22 @@ describe("shard affinity", () => {
     ).resolves.toBeUndefined();
     expect(updateMany).toHaveBeenCalledOnce();
     expect(updateMany.mock.calls[0]![0].where.homeStorageRevision).toEqual({ not: null });
+  });
+  it("rebalance target moves an already-sharded computer, CAS on its shard", async () => {
+    const updateMany = vi.fn(async () => ({ count: 1 }));
+    const prisma = { computer: { updateMany } } as never;
+    await expect(
+      assignShardOnSleep(prisma, { id: "computer-1", shard: "i", hostEpoch: 4 }, cfg, "n"),
+    ).resolves.toBe("n");
+    expect(updateMany.mock.calls[0]![0].where.shard).toBe("i");
+    // Same-shard and unknown targets are no-ops.
+    await expect(
+      assignShardOnSleep(prisma, { id: "computer-1", shard: "i", hostEpoch: 4 }, cfg, "i"),
+    ).resolves.toBeUndefined();
+    await expect(
+      assignShardOnSleep(prisma, { id: "computer-1", shard: "i", hostEpoch: 4 }, cfg, "z"),
+    ).resolves.toBeUndefined();
+    expect(updateMany).toHaveBeenCalledOnce();
   });
   it("messaging owner is the default shard, or any single host", () => {
     expect(isMessagingOwner({})).toBe(true);

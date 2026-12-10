@@ -26,6 +26,7 @@ import {
   DEFAULT_COMPUTER_MAX_ACTIVE_MS,
   DEFAULT_SANDBOX_IDLE_MS,
   dockerHomeEvictionEnabled,
+  rebalanceTargets,
   sandboxIdleMs,
   scheduleComputerSleep,
   sleepComputerIfIdle,
@@ -781,7 +782,14 @@ describe("sandbox idle", () => {
         kind: { not: "desktop" },
         OR: [{ state: "running" }, { state: "suspending", updatedAt: { lte: abandonedBefore } }],
       },
-      select: { id: true },
+      select: {
+        id: true,
+        state: true,
+        runningSince: true,
+        executionRunId: true,
+        controlHolder: true,
+        homeStorageRevision: true,
+      },
     });
     for (const id of ["running", "abandoned"]) {
       expect(enqueue).toHaveBeenCalledWith({
@@ -799,6 +807,48 @@ describe("sandbox idle", () => {
     vi.spyOn(Date, "now").mockReturnValue(now + 60 * 60 * 1000);
     await sweep();
     expect(findMany).toHaveBeenCalledOnce();
+  });
+
+  it("rebalance targets spread only an overloaded shard's excess", () => {
+    const config = { shard: "i", shards: ["i", "k", "n", "p"] };
+    const loads = new Map([
+      ["i", 17],
+      ["k", 1],
+      ["n", 0],
+      ["p", 3],
+    ]);
+    const targets = rebalanceTargets(loads, config);
+    // Fair share of 21 over 4 shards is 6, so 11 move, least-loaded first.
+    expect(targets).toHaveLength(11);
+    expect(targets.slice(0, 3)).toEqual(["n", "k", "n"]);
+    const counts = new Map<string, number>();
+    for (const target of targets) counts.set(target, (counts.get(target) ?? 0) + 1);
+    expect(counts.get("n")).toBe(5);
+    expect(counts.get("k")).toBe(4);
+    expect(counts.get("p")).toBe(2);
+    // Balanced and small loads do not churn.
+    expect(
+      rebalanceTargets(
+        new Map([
+          ["i", 6],
+          ["k", 5],
+          ["n", 5],
+          ["p", 5],
+        ]),
+        config,
+      ),
+    ).toEqual([]);
+    expect(
+      rebalanceTargets(
+        new Map([
+          ["i", 4],
+          ["k", 0],
+          ["n", 0],
+          ["p", 0],
+        ]),
+        config,
+      ),
+    ).toEqual([]);
   });
 
   it("stops a computer whose sandbox is gone instead of retrying the checkpoint", async () => {
