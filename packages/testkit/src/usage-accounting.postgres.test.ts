@@ -114,6 +114,11 @@ describe.skipIf(!enabled)("persisted Pi usage accounting", () => {
         }),
       });
       expect(signup.status).toBeLessThan(400);
+      // Bot creation requires a verified email; this fixture is a verified user.
+      await db.user.updateMany({
+        where: { email: { startsWith: "usage-" } },
+        data: { emailVerified: true },
+      });
       const cookie = sessionCookieHeader(signup);
       const rpc = async <T>(procedure: string, input: unknown = {}): Promise<T> => {
         const response = await handles.app.request(`/rpc/${procedure}`, {

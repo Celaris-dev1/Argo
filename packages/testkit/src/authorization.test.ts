@@ -44,6 +44,7 @@ process.env.AGENT_RUNTIME = "scripted";
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
 const describeWithDatabase = hasDb ? describe : describe.skip;
 let botIntroHarness: BotIntroHarness | undefined;
+let testDb: AppHandles["prisma"];
 
 describeWithDatabase("API authorization and resource isolation", () => {
   let handles: AppHandles;
@@ -72,6 +73,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
     pushTokens = new PrismaPushTokenStore(handles.prisma, encryptionKey);
     app = handles.app;
     db = asSystem(handles.prisma);
+    testDb = db;
     botIntroHarness = handles;
   });
 
@@ -2451,6 +2453,11 @@ async function signup(app: App, email: string, name: string) {
   if (response.status >= 400) {
     throw new Error(`signup failed ${response.status}: ${await response.text()}`);
   }
+  // Bot creation requires a verified email; these fixtures are verified users.
+  await testDb.user.updateMany({
+    where: { email: email.toLowerCase() },
+    data: { emailVerified: true },
+  });
   return sessionCookieHeader(response);
 }
 

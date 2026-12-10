@@ -26,6 +26,7 @@ import {
   botProfileLabelsChanged,
   ComputerLimitError,
   commitBotUpdate,
+  EmailVerificationRequiredError,
   expireComputerExecutionLeases,
   InstructionConflictError,
   IsolationError,
@@ -58,6 +59,9 @@ function mapSpaceLifecycleError(error: unknown): unknown {
   }
   if (error instanceof ComputerLimitError || error instanceof BotLimitError) {
     return new ORPCError("BAD_REQUEST", { message: error.message });
+  }
+  if (error instanceof EmailVerificationRequiredError) {
+    return new ORPCError("FORBIDDEN", { message: error.message });
   }
   return error;
 }

@@ -19,7 +19,12 @@ import { chooseBotAvatar } from "./bot-avatar-choice.js";
 import { newInboxAddress } from "./bot-inbox-address.js";
 import type { Prisma, PrismaClient } from "./client.js";
 import type { ComputerMode } from "./computers.js";
-import { assertBotQuota, ensureComputerRecord, parseComputerMode } from "./computers.js";
+import {
+  assertBotQuota,
+  assertEmailVerifiedForBotCreation,
+  ensureComputerRecord,
+  parseComputerMode,
+} from "./computers.js";
 import { createThreadMessageInTransaction } from "./messages.js";
 import { withNewestThreadMessages } from "./preview-messages.js";
 import { BotSectionNameConflictError, IsolationError } from "./scope.js";
@@ -573,6 +578,7 @@ export function createRepos(
             spaceId: actor.spaceId,
             userId: actor.userId,
           });
+          await assertEmailVerifiedForBotCreation(tx, actor.userId);
           await assertBotQuota(tx, actor.userId);
           const positions = await tx.bot.aggregate({
             where: { spaceId: actor.spaceId, userId: actor.userId },
@@ -689,6 +695,18 @@ export function createRepos(
         });
       };
 
+      // An idempotent retry returns the bot it already made, verified or not:
+      // the gate below is on creating, not on keeping what exists.
+      const alreadyCreated = await findBySpawnKey();
+      if (
+        alreadyCreated &&
+        !alreadyCreated.archivedAt &&
+        alreadyCreated.userId === actor.userId &&
+        (input.id === undefined || alreadyCreated.id === input.id)
+      ) {
+        return mapBot(alreadyCreated);
+      }
+
       let bot: Awaited<ReturnType<typeof insertBot>>;
       try {
         bot = await insertBot();
@@ -755,6 +773,10 @@ export function createRepos(
       // both steps (a computer row alone does not count until a live bot refs it).
       const updated = await withTransactionRetry(() =>
         prisma.$transaction(async (tx) => {
+          // A dedicated computer is a new computer; reusing the team one is not.
+          if (mode === "dedicated" && bot.computer?.scope !== "dedicated") {
+            await assertEmailVerifiedForBotCreation(tx, actor.userId);
+          }
           const computer = await ensureComputerRecord(tx, {
             mode,
             spaceId: actor.spaceId,

@@ -2,6 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ThreadSnapshot } from "@argo/contracts";
+import type { PrismaClient } from "@argo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BotIntroHarness } from "./discard-bot-intro.js";
 import { discardBotIntroFromCreate } from "./discard-bot-intro.js";
@@ -17,6 +18,7 @@ process.env.AGENT_RUNTIME = "scripted";
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
 const describeAttachments = hasDb ? describe : describe.skip;
 let botIntroHarness: BotIntroHarness | undefined;
+let testDb: PrismaClient;
 
 describeAttachments("chat attachments", () => {
   let app: App;
@@ -37,6 +39,7 @@ describeAttachments("chat attachments", () => {
       agentRuntime: "scripted",
     });
     app = handles.app;
+    testDb = asSystem(handles.prisma);
     stop = handles.stop;
     botIntroHarness = handles;
   });
@@ -259,6 +262,11 @@ async function signup(app: App, email: string, name: string) {
     body: JSON.stringify({ email, password: "test-password-123", name }),
   });
   expect(response.status).toBeLessThan(400);
+  // Bot creation requires a verified email; this fixture is a verified user.
+  await testDb.user.updateMany({
+    where: { email: email.toLowerCase() },
+    data: { emailVerified: true },
+  });
   return sessionCookieHeader(response);
 }
 
