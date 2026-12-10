@@ -1089,48 +1089,63 @@ export function createIdleComputerSweeper(
         homeStorageRevision: true,
       },
     });
-    // Spread an overloaded shard: idle computers above this host's fair share
-    // get a rebalance sleep to the least-loaded shards, staggered so their
+    // Spread overloaded shards: idle computers above a host's fair share get
+    // a rebalance sleep to the least-loaded shards, staggered so their
     // checkpoints do not all hit object storage at once. The sleep itself
     // still refuses active runs, user control, and a working coding agent.
+    // Every shard is evaluated here, not just this host's: the reconciler
+    // runs under a single global leadership lock, so the leader may sit on a
+    // quiet shard while another host holds nearly every running computer.
+    // The job's shard flag routes each sleep to the owning host's worker.
     const rebalance = new Map<string, string>();
     if (shardConfig && shardConfig.shards.length > 1) {
-      const targets = rebalanceTargets(await shardLoads(deps.prisma, shardConfig), shardConfig);
-      const candidates = computers
-        .filter(
-          (computer) =>
-            computer.state === "running" &&
-            computer.homeStorageRevision &&
-            !computer.executionRunId &&
-            computer.controlHolder !== "user",
-        )
-        .sort((a, b) => (a.runningSince?.getTime() ?? 0) - (b.runningSince?.getTime() ?? 0));
-      targets.forEach((target, index) => {
-        const candidate = candidates[index];
-        if (candidate) rebalance.set(candidate.id, target);
-      });
-      if (rebalance.size > 0)
-        getLogger().info("computer.rebalance_scheduled", {
-          shard: shardConfig.shard,
-          count: rebalance.size,
+      const loads = await shardLoads(deps.prisma, shardConfig);
+      for (const shard of shardConfig.shards) {
+        const targets = rebalanceTargets(loads, { shard, shards: shardConfig.shards });
+        if (targets.length === 0) continue;
+        const candidates = await deps.prisma.computer.findMany({
+          where: {
+            providerRef: { not: null },
+            kind: { not: "desktop" },
+            state: "running",
+            homeStorageRevision: { not: null },
+            executionRunId: null,
+            controlHolder: { not: "user" },
+            OR: [{ shard }, ...(shard === shardConfig.shards[0] ? [{ shard: null }] : [])],
+          },
+          orderBy: { runningSince: "asc" },
+          take: targets.length,
+          select: { id: true },
         });
+        candidates.forEach((candidate, index) => {
+          const target = targets[index];
+          if (target) rebalance.set(candidate.id, target);
+        });
+        if (candidates.length > 0)
+          getLogger().info("computer.rebalance_scheduled", {
+            shard,
+            count: Math.min(candidates.length, targets.length),
+          });
+      }
     }
-    await Promise.all(
-      computers.map((computer) => {
-        const target = rebalance.get(computer.id);
-        const index = [...rebalance.keys()].indexOf(computer.id);
-        return deps.jobs.enqueue(
-          target
-            ? computerSleepJob(computer.id, new Date(now + index * 90_000), target)
-            : {
-                ...computerSleepJob(computer.id, new Date(now + sandboxIdleMs())),
-                keepExisting: true,
-                // A job locked this long belongs to a worker that died with the claim.
-                replaceLockedBefore: abandonedBefore,
-              },
-        );
-      }),
-    );
+    const rebalanceOrder = [...rebalance.keys()];
+    await Promise.all([
+      ...computers
+        .filter((computer) => !rebalance.has(computer.id))
+        .map((computer) =>
+          deps.jobs.enqueue({
+            ...computerSleepJob(computer.id, new Date(now + sandboxIdleMs())),
+            keepExisting: true,
+            // A job locked this long belongs to a worker that died with the claim.
+            replaceLockedBefore: abandonedBefore,
+          }),
+        ),
+      ...rebalanceOrder.map((computerId, index) =>
+        deps.jobs.enqueue(
+          computerSleepJob(computerId, new Date(now + index * 90_000), rebalance.get(computerId)),
+        ),
+      ),
+    ]);
   };
 }
 
