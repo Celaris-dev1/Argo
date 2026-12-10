@@ -2,6 +2,7 @@ import type { ProductAnalytics, TransactionalEmailProvider } from "@argo/adapter
 import {
   displayName,
   emailAllowed,
+  isBlockedSignupEmail,
   isMessagingEmail,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
@@ -235,6 +236,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
           return;
         }
         if (source.action === "create-user") {
+          if (isBlockedSignupEmail(email)) return { error: "EMAIL_NOT_ALLOWED" };
           const policy = signupPolicyFromEnv(env);
           if (!policy.enabled) return { error: "REGISTRATION_CLOSED" };
           if (!env.oidc?.allowSignupBypass && !emailAllowed(email, policy.allowlist))
@@ -376,7 +378,11 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
             .toLowerCase();
           if (!(await ctx.context.internalAdapter.findUserByEmail(email))) {
             const admission = signupPolicyFromEnv(env);
-            if (!admission.enabled || !emailAllowed(email, admission.allowlist)) {
+            if (
+              !admission.enabled ||
+              isBlockedSignupEmail(email) ||
+              !emailAllowed(email, admission.allowlist)
+            ) {
               if (ctx.path === SEND_SIGN_IN_CODE_PATH) return ctx.json({ success: true });
               throw new APIError("BAD_REQUEST", { code: "INVALID_OTP", message: "Invalid OTP" });
             }
@@ -395,7 +401,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
             });
           }
           const email = String(ctx.body?.email ?? "");
-          if (!emailAllowed(email, policy.allowlist)) {
+          if (isBlockedSignupEmail(email) || !emailAllowed(email, policy.allowlist)) {
             throw new APIError("BAD_REQUEST", {
               code: "EMAIL_NOT_ALLOWED",
               message: "Email is not allowed to register",
@@ -605,7 +611,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
             });
           },
           before: async (user) => {
-            if (isMessagingEmail(user.email)) {
+            if (isMessagingEmail(user.email) || isBlockedSignupEmail(user.email)) {
               throw new APIError("BAD_REQUEST", { message: "Email is not available" });
             }
             return {

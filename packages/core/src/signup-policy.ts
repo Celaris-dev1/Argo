@@ -16,6 +16,17 @@ export function emailAllowed(email: string, allowlist: string[]): boolean {
   });
 }
 
+/** Domains refused at signup after automated account farming. Subdomains are refused too. */
+const BLOCKED_SIGNUP_DOMAINS = ["kiwtech.my.id"];
+
+export function isBlockedSignupEmail(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  const domain = normalized.slice(normalized.lastIndexOf("@") + 1);
+  return BLOCKED_SIGNUP_DOMAINS.some(
+    (blocked) => domain === blocked || domain.endsWith(`.${blocked}`),
+  );
+}
+
 /** Internal messaging users have no mailbox and cannot authenticate by email. */
 export function isMessagingEmail(email: string): boolean {
   return email.trim().toLowerCase().endsWith("@messaging.invalid");

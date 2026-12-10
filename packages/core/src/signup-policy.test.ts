@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emailAllowed,
+  isBlockedSignupEmail,
   parseAllowlist,
   signupPolicyFromEnv,
   signupRequiresEmailVerification,
@@ -21,6 +22,14 @@ describe("signup policy", () => {
       expect(signupRequiresEmailVerification(response)).toBe(false);
     }
   });
+  it("blocks farmed signup domains and their subdomains only", () => {
+    expect(isBlockedSignupEmail("a@kiwtech.my.id")).toBe(true);
+    expect(isBlockedSignupEmail(" A@Sub.Kiwtech.My.Id ")).toBe(true);
+    expect(isBlockedSignupEmail("a@notkiwtech.my.id")).toBe(false);
+    expect(isBlockedSignupEmail("a@kiwtech.my.id.example.com")).toBe(false);
+    expect(isBlockedSignupEmail("a@example.com")).toBe(false);
+  });
+
   it("allows any email when the list is empty", () => {
     expect(emailAllowed("a@x.com", [])).toBe(true);
   });
