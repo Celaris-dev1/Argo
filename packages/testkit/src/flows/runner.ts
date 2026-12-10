@@ -240,22 +240,16 @@ export async function runFlow<World>(
   };
 
   try {
-    const email = `flow-${randomUUID()}@example.test`;
     const signup = await handles.app.request("/api/auth/sign-up/email", {
       method: "POST",
       headers: { "content-type": "application/json", origin: "http://127.0.0.1:5173" },
       body: JSON.stringify({
-        email,
+        email: `flow-${randomUUID()}@example.test`,
         password: "synthetic-flow-password-12",
         name: "Sam Rivera",
       }),
     });
     if (!signup.ok) throw new Error(`Signup failed (${signup.status})`);
-    // Bot creation requires a verified email; flow fixtures are verified users.
-    await handles.prisma.user.updateMany({
-      where: { email: email.toLowerCase() },
-      data: { emailVerified: true },
-    });
     cookie = sessionCookieHeader(signup);
     await rpc("preferences/adoptTimezone", { timezone: flow.timezone });
     // A fresh bot exactly as a new user would create it: no test instructions.

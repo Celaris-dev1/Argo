@@ -1402,11 +1402,6 @@ describeIntegration("run executor lifecycle", () => {
       body: JSON.stringify({ email, password: "password12", name }),
     });
     expect(response.status).toBeLessThan(400);
-    // Bot creation requires a verified email; these fixtures are verified users.
-    await handles.prisma.user.updateMany({
-      where: { email: email.toLowerCase() },
-      data: { emailVerified: true },
-    });
     const raw = response.headers.get("set-cookie") ?? "";
     const match = raw.match(/better-auth\.session_token=([^;]+)/);
     expect(match?.[1]).toBeTruthy();

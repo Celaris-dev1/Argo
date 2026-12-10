@@ -16,14 +16,6 @@ process.env.AGENT_RUNTIME = "scripted";
 
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
 const describeWithDatabase = hasDb ? describe : describe.skip;
-let testDb: {
-  user: {
-    updateMany: (args: {
-      where: { email: string };
-      data: { emailVerified: boolean };
-    }) => Promise<unknown>;
-  };
-};
 
 describeWithDatabase("structured @ mention targets", () => {
   let handles: AppHandles;
@@ -43,7 +35,6 @@ describeWithDatabase("structured @ mention targets", () => {
       signupsEnabled: "true",
     });
     app = handles.app;
-    testDb = handles.prisma;
     prisma = asSystem(handles.prisma);
   });
 
@@ -589,11 +580,6 @@ async function signup(app: App, email: string, name: string) {
   if (res.status >= 400) {
     throw new Error(`signup failed ${res.status}: ${await res.text()}`);
   }
-  // Bot creation requires a verified email; these fixtures are verified users.
-  await testDb.user.updateMany({
-    where: { email: email.toLowerCase() },
-    data: { emailVerified: true },
-  });
   return sessionCookieHeader(res);
 }
 

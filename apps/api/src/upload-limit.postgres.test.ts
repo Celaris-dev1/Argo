@@ -37,11 +37,6 @@ it.skipIf(!databaseUrl)(
         }),
       });
       expect(signup.status).toBeLessThan(400);
-      // Bot creation requires a verified email; this fixture is a verified user.
-      await handles.prisma.user.updateMany({
-        where: { email: { startsWith: "upload-limit-" } },
-        data: { emailVerified: true },
-      });
       const cookie = sessionCookieHeader(signup);
       const call = (procedure: string, json: unknown = {}) =>
         handles.app.request(`/rpc/${procedure}`, {

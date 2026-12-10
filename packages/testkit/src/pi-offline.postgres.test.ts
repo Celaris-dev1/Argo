@@ -88,11 +88,6 @@ describe.skipIf(!databaseAvailable)("offline Pi product journey", () => {
         }),
       });
       expect(signup.status).toBeLessThan(400);
-      // Bot creation requires a verified email; this fixture is a verified user.
-      await handles.prisma.user.updateMany({
-        where: { email: { startsWith: "offline-pi-" } },
-        data: { emailVerified: true },
-      });
       const cookie = sessionCookieHeader(signup);
       await rpc(handles.app, cookie, "models/connect", {
         provider: model.model.provider,

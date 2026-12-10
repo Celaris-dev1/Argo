@@ -158,22 +158,16 @@ export async function runTrial(
     const trial = handles;
     const { app } = trial;
     const setupActor = async () => {
-      const email = `eval-${randomUUID()}@example.test`;
       const signup = await app.request("/api/auth/sign-up/email", {
         method: "POST",
         headers: { "content-type": "application/json", origin: "http://127.0.0.1:5173" },
         body: JSON.stringify({
-          email,
+          email: `eval-${randomUUID()}@example.test`,
           password: "synthetic-eval-password-12",
           name: "Eval User",
         }),
       });
       if (!signup.ok) throw new EvalFailure("harness", `Fixture signup failed (${signup.status})`);
-      // Bot creation requires a verified email; eval fixtures are verified users.
-      await trial.prisma.user.updateMany({
-        where: { email: email.toLowerCase() },
-        data: { emailVerified: true },
-      });
       cookie = sessionCookieHeader(signup);
       await rpc(app, cookie, "models/connect", options.connection);
       for (const provider of scenario.connections ?? ["GMAIL", "CRM", "GITHUB"])
