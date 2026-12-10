@@ -15,7 +15,10 @@ const payloadSchemas = {
   }),
   "routine.retry": z.object({ runId: z.string().min(1) }),
   "computer.update": z.object({ updateId: z.string().min(1) }),
-  "computer.sleep": z.object({ computerId: z.string().min(1) }),
+  "computer.sleep": z.object({
+    computerId: z.string().min(1),
+    rebalanceTo: z.string().min(1).optional(),
+  }),
   "computer.control-expire": z.object({
     computerId: z.string().min(1),
     leaseId: z.string().min(1),
@@ -122,10 +125,14 @@ export function routineRetryJob(runId: string, availableAt: Date): BackgroundJob
   };
 }
 
-export function computerSleepJob(computerId: string, availableAt: Date): BackgroundJob {
+export function computerSleepJob(
+  computerId: string,
+  availableAt: Date,
+  rebalanceTo?: string,
+): BackgroundJob {
   return {
     name: "computer.sleep",
-    payload: { computerId },
+    payload: rebalanceTo ? { computerId, rebalanceTo } : { computerId },
     availableAt,
     replaceKey: computerSleepJobKey(computerId),
   };

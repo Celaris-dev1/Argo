@@ -31,7 +31,14 @@ import { checkpointComputerWorkspace } from "./computer-workspace.js";
 import { HomeSaveConflictError, ObjectAgentHomeStore } from "./home-object-store.js";
 import { sandboxAllowanceUsedUp } from "./sandbox-allowance.js";
 import { isSandboxDamagedError, isSandboxGoneError } from "./sandbox-errors.js";
-import { assignShardOnSleep, ownsComputerShard, resolveShardConfig } from "./shard.js";
+import type { ShardConfig } from "./shard.js";
+import {
+  assignShardOnSleep,
+  leastLoadedShard,
+  ownsComputerShard,
+  resolveShardConfig,
+  shardLoads,
+} from "./shard.js";
 
 export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
 /**
@@ -416,6 +423,7 @@ export async function sleepComputerIfIdle(
     events: ThreadEvents;
   },
   computerId: string,
+  options?: { rebalanceTo?: string },
 ): Promise<void> {
   if (!computerIdleSleepEnabled()) return;
   let computer = await loadComputer(deps.prisma, computerId);
@@ -425,6 +433,19 @@ export async function sleepComputerIfIdle(
   if (!ownsComputerShard(computer.shard, resolveShardConfig())) return;
   // Native computers have no provisioned runtime to suspend; Electron owns their lifetime.
   if (computer.kind === "desktop") return;
+  // A rebalance sleep spreads an overloaded shard: it still refuses an active
+  // run, a user in control, a takeover wait, and a coding agent still
+  // writing, and it still checkpoints before stopping. Only the background
+  // marker hold is skipped, because long-lived background processes are what
+  // pin idle computers to one host forever.
+  const shardConfig = resolveShardConfig();
+  const rebalanceTarget = options?.rebalanceTo;
+  const rebalanceTo =
+    rebalanceTarget &&
+    shardConfig?.shards.includes(rebalanceTarget) &&
+    rebalanceTarget !== (computer.shard ?? shardConfig.shards[0])
+      ? rebalanceTarget
+      : undefined;
 
   if (computer.controlBotId && computer.controlLeaseId && !hasActiveComputerControl(computer)) {
     await expireComputerControl(deps, computer.id, computer.controlLeaseId);
@@ -471,7 +492,9 @@ export async function sleepComputerIfIdle(
       : findActiveRun(deps.prisma, computerId, activeStatuses, limitReached);
   const backgroundHolds = async () =>
     !allowanceUsed &&
-    ((!limitReached && (await hasActiveBackgroundWork(deps.sandbox, ref, ctx, computerId))) ||
+    ((!limitReached &&
+      !rebalanceTo &&
+      (await hasActiveBackgroundWork(deps.sandbox, ref, ctx, computerId))) ||
       (await activeCodingAgent(deps.sandbox, ref, ctx, sandboxIdleMs())) !== undefined);
   const graceEndsAt = () =>
     allowanceUsed || activeControl || deps.sandbox.billsWhileRunning?.(ref) === true
@@ -479,7 +502,11 @@ export async function sleepComputerIfIdle(
       : takeoverGraceEndsAt(deps.prisma, computerId);
   const runHeld = Boolean(await runHolds());
   const takeoverHeldUntil = runHeld ? null : await graceEndsAt();
-  if (!runHeld && !takeoverHeldUntil && (await suspendStoppedComputer(deps, computer, ref, ctx))) {
+  if (
+    !runHeld &&
+    !takeoverHeldUntil &&
+    (await suspendStoppedComputer(deps, computer, ref, ctx, rebalanceTo))
+  ) {
     return;
   }
   if (runHeld || takeoverHeldUntil || (await backgroundHolds())) {
@@ -670,7 +697,13 @@ export async function sleepComputerIfIdle(
     getLogger().warn("computer.suspend_superseded", { "computer.id": computerId });
     return;
   }
-  const reason = allowanceUsed ? "allowance" : limitReached ? "active_limit" : "idle";
+  const reason = allowanceUsed
+    ? "allowance"
+    : rebalanceTo
+      ? "rebalance"
+      : limitReached
+        ? "active_limit"
+        : "idle";
   await recordComputerRunEnd(deps.prisma, computer, reason);
   getLogger().info("computer.suspended", {
     "computer.id": computerId,
@@ -682,7 +715,7 @@ export async function sleepComputerIfIdle(
   await evictDockerHomeAfterCheckpoint(deps, computer, damaged ? undefined : checkpointRevision);
   // Only a checkpoint that actually landed may move a legacy computer off
   // the default shard; a damaged or unsaved home stays where its disk is.
-  if (!damaged && checkpointRevision) await assignLegacyShardOnSleep(deps, computer);
+  if (!damaged && checkpointRevision) await assignShardAfterSleep(deps, computer, rebalanceTo);
   if (allowanceUsed)
     await postComputerNote(
       deps,
@@ -746,12 +779,13 @@ async function evictDockerHomeAfterCheckpoint(
  * Best effort — a lost claim or a failed write leaves the row legacy and the
  * next sleep tries again; it must never fail the sleep itself.
  */
-async function assignLegacyShardOnSleep(
+async function assignShardAfterSleep(
   deps: { prisma: PrismaClient },
   computer: NonNullable<Awaited<ReturnType<typeof loadComputer>>>,
+  rebalanceTo?: string,
 ): Promise<void> {
   try {
-    const shard = await assignShardOnSleep(deps.prisma, computer);
+    const shard = await assignShardOnSleep(deps.prisma, computer, undefined, rebalanceTo);
     if (shard)
       getLogger().info("computer.shard_assigned_on_sleep", {
         "computer.id": computer.id,
@@ -776,6 +810,7 @@ async function suspendStoppedComputer(
   computer: NonNullable<Awaited<ReturnType<typeof loadComputer>>>,
   ref: ComputerRef,
   ctx: AdapterContext,
+  rebalanceTo?: string,
 ): Promise<boolean> {
   const savedAt = computer.homeRevisionAt;
   if (!deps.sandbox.isStopped || !savedAt) return false;
@@ -812,7 +847,7 @@ async function suspendStoppedComputer(
   // Nothing changed since the last save, so a stored home is current and a
   // legacy row may take its shard now; the claim still requires a stored
   // revision, so a local-only home stays on the default shard.
-  await assignLegacyShardOnSleep(deps, computer);
+  await assignShardAfterSleep(deps, computer, rebalanceTo);
   return true;
 }
 
@@ -978,6 +1013,37 @@ export function sleepDeferReason(error: unknown): string | undefined {
 }
 
 /**
+ * Target shards for this host's excess running computers, least-loaded first,
+ * or empty when this host is at or under its fair share. A host only
+ * rebalances once it holds more than four computers and more than one above
+ * the least-loaded shard, so small counts do not churn.
+ */
+export function rebalanceTargets(
+  loads: Map<string, number>,
+  config: Pick<ShardConfig, "shard" | "shards">,
+): string[] {
+  const total = config.shards.reduce((sum, shard) => sum + (loads.get(shard) ?? 0), 0);
+  const own = loads.get(config.shard) ?? 0;
+  const fair = Math.ceil(total / config.shards.length);
+  const least = Math.min(
+    ...config.shards
+      .filter((shard) => shard !== config.shard)
+      .map((shard) => loads.get(shard) ?? 0),
+  );
+  if (own <= 4 || own <= fair || own <= least + 1) return [];
+  const virtual = new Map(loads);
+  const targets: string[] = [];
+  for (let excess = own - fair; excess > 0; excess--) {
+    const target = leastLoadedShard(virtual, config, config.shard);
+    if (!target) break;
+    targets.push(target);
+    virtual.set(target, (virtual.get(target) ?? 0) + 1);
+    virtual.set(config.shard, (virtual.get(config.shard) ?? 0) - 1);
+  }
+  return targets;
+}
+
+/**
  * Gives every computer that may still be up on its provider a pending idle check. Each sleep job
  * schedules the next one, but a job that exhausted its retries, or died with its worker, leaves
  * its computer running and billing until the next use. Runs about every ten minutes on the
@@ -1014,17 +1080,56 @@ export function createIdleComputerSweeper(
           : {}),
         OR: [{ state: "running" }, { state: "suspending", updatedAt: { lte: abandonedBefore } }],
       },
-      select: { id: true },
+      select: {
+        id: true,
+        state: true,
+        runningSince: true,
+        executionRunId: true,
+        controlHolder: true,
+        homeStorageRevision: true,
+      },
     });
+    // Spread an overloaded shard: idle computers above this host's fair share
+    // get a rebalance sleep to the least-loaded shards, staggered so their
+    // checkpoints do not all hit object storage at once. The sleep itself
+    // still refuses active runs, user control, and a working coding agent.
+    const rebalance = new Map<string, string>();
+    if (shardConfig && shardConfig.shards.length > 1) {
+      const targets = rebalanceTargets(await shardLoads(deps.prisma, shardConfig), shardConfig);
+      const candidates = computers
+        .filter(
+          (computer) =>
+            computer.state === "running" &&
+            computer.homeStorageRevision &&
+            !computer.executionRunId &&
+            computer.controlHolder !== "user",
+        )
+        .sort((a, b) => (a.runningSince?.getTime() ?? 0) - (b.runningSince?.getTime() ?? 0));
+      targets.forEach((target, index) => {
+        const candidate = candidates[index];
+        if (candidate) rebalance.set(candidate.id, target);
+      });
+      if (rebalance.size > 0)
+        getLogger().info("computer.rebalance_scheduled", {
+          shard: shardConfig.shard,
+          count: rebalance.size,
+        });
+    }
     await Promise.all(
-      computers.map((computer) =>
-        deps.jobs.enqueue({
-          ...computerSleepJob(computer.id, new Date(now + sandboxIdleMs())),
-          keepExisting: true,
-          // A job locked this long belongs to a worker that died with the claim.
-          replaceLockedBefore: abandonedBefore,
-        }),
-      ),
+      computers.map((computer) => {
+        const target = rebalance.get(computer.id);
+        const index = [...rebalance.keys()].indexOf(computer.id);
+        return deps.jobs.enqueue(
+          target
+            ? computerSleepJob(computer.id, new Date(now + index * 90_000), target)
+            : {
+                ...computerSleepJob(computer.id, new Date(now + sandboxIdleMs())),
+                keepExisting: true,
+                // A job locked this long belongs to a worker that died with the claim.
+                replaceLockedBefore: abandonedBefore,
+              },
+        );
+      }),
     );
   };
 }
