@@ -737,7 +737,7 @@ export const Composer = memo(function Composer({
         data-testid="composer-bar"
         data-expanded={expanded}
         className={`grid grid-cols-[auto_minmax(0,1fr)_auto] content-end items-center rounded-[26px] border border-border bg-background pe-2.5 ps-3 transition-colors focus-within:border-input ${
-          expanded ? "gap-x-2 gap-y-2 pb-[9px] pt-3" : "gap-x-3.5 py-[9px]"
+          expanded ? "gap-x-2 gap-y-2 pb-[9px] pt-3" : "gap-x-3.5 py-[9px] max-sm:gap-x-2 max-sm:gap-y-1 max-sm:pb-[9px] max-sm:pt-2.5"
         }`}
       >
         <input
@@ -756,7 +756,7 @@ export const Composer = memo(function Composer({
           disabled={disabled}
           onClick={() => fileInputRef.current?.click()}
           className={`col-start-1 size-8 shrink-0 rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground ${
-            expanded ? "row-start-2" : ""
+            expanded ? "row-start-2" : "max-sm:row-start-2"
           }`}
         >
           <Plus size={16} strokeWidth={2} />
@@ -765,7 +765,7 @@ export const Composer = memo(function Composer({
           ref={composerFieldRef}
           data-testid="composer-field"
           className={`flex min-w-0 flex-wrap items-end gap-1.5 ${
-            expanded ? "col-span-3 row-start-1 px-1.5" : "col-start-2"
+            expanded ? "col-span-3 row-start-1 px-1.5" : "col-start-2 max-sm:col-span-3 max-sm:row-start-1 max-sm:px-1.5"
           }`}
         >
           {selectedSkill ? (
@@ -780,7 +780,7 @@ export const Composer = memo(function Composer({
             />
           ) : null}
           <HoldToTalkStrip talk={talk} />
-          <div className="relative min-w-[8rem] flex-1" hidden={talk.recording !== null}>
+          <div className="relative min-w-0 flex-1 sm:min-w-[8rem]" hidden={talk.recording !== null}>
             <textarea
               ref={textareaRef}
               value={draft}
@@ -889,7 +889,7 @@ export const Composer = memo(function Composer({
         <div
           ref={composerActionsRef}
           className={`col-start-3 flex shrink-0 items-center gap-2 justify-self-end ${
-            expanded ? "row-start-2" : ""
+            expanded ? "row-start-2" : "max-sm:row-start-2"
           }`}
         >
           {modelName ? (
@@ -901,7 +901,7 @@ export const Composer = memo(function Composer({
               data-testid="composer-model-button"
               disabled={disabled}
               onClick={() => onOpenModels()}
-              className="inline-flex h-8 max-w-28 gap-1 rounded-full px-2.5 text-[13px] text-muted-foreground sm:max-w-40 sm:px-3"
+              className="inline-flex h-8 max-w-36 shrink gap-1 rounded-full px-2.5 text-[13px] text-muted-foreground sm:max-w-40 sm:px-3"
             >
               <span className="truncate">{modelName}</span>
               <ChevronDown size={14} aria-hidden="true" />
