@@ -302,7 +302,7 @@ export function BotSettings({
   const modelChoices = chatModelChoices(
     connectedOptions,
     selectedModelKey,
-    t`Space default`,
+    defaultEntry ? `${t`Space default`} · ${defaultEntry.label}` : t`Space default`,
     defaultEntry?.images,
   );
 
@@ -624,6 +624,18 @@ export function BotSettings({
                         setThinkingLevel("");
                       }}
                     />
+                    {modelChoices.find((choice) => choice.key === selectedModelKey)?.tier ===
+                    "paid" ? (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        <Trans>
+                          Navigator / Desktop model. On Scout your bot answers with a free model
+                          instead.
+                        </Trans>{" "}
+                        <a className="underline" href="/plans">
+                          <Trans>See plans</Trans>
+                        </a>
+                      </p>
+                    ) : null}
                   </div>
                 </div>
                 {thinkingOptions.length ? (

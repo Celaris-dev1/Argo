@@ -15,6 +15,7 @@ import {
   isActive,
   isRunWorking,
   memberName,
+  prettyModelName,
 } from "@argo/core";
 import { fetchFresh, writeSaved } from "@argo/core/query";
 import type { GroupAvatarMember } from "@argo/ui-web";
@@ -1022,7 +1023,7 @@ function SpaceShell() {
               sendError={sendError}
               imageConfirmation={composer.imageConfirmation}
               onDraftEdited={composer.clearImageConfirmation}
-              modelName={inGroup ? undefined : activeModelId}
+              modelName={prettyModelName(activeModelId) || undefined}
               onOpenModels={() => {
                 // A group's failed run belongs to one member; change that bot's model.
                 const failedBotId =
