@@ -24,6 +24,7 @@ import {
   resolveSupervisorToken,
 } from "@argo/core";
 import { outgoingCorrelationHeaders } from "@argo/logging";
+import { ComputerScreenUnavailableError } from "./computer-screens.js";
 import {
   boundedComputerActions,
   clampRounded,
@@ -197,6 +198,23 @@ export class DockerSandboxProvider implements SandboxProvider {
     return (await this.computerProfile(context)).graphical ?? !this.headless;
   }
 
+  /**
+   * Whether this computer can have a screen at all. A headless image has no
+   * websockify/noVNC, so asking the supervisor to set a screen mode only
+   * fails inside the container; callers must not poll or retry that. A failed
+   * profile lookup on a headless deployment is treated as screenless so a
+   * control revoke can still clear its lease instead of looping forever.
+   */
+  private async hasScreen(context: AdapterContext): Promise<boolean> {
+    if (!this.headless) return true;
+    try {
+      return await this.graphicalFor(context);
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      return false;
+    }
+  }
+
   async provision(
     request: { botId: string; homePath: string },
     context: AdapterContext,
@@ -326,6 +344,10 @@ export class DockerSandboxProvider implements SandboxProvider {
     if (request.interactive && !request.controlToken) {
       throw new Error("interactive screen requires a control token");
     }
+    if (!(await this.hasScreen(context))) {
+      if (request.interactive) throw new ComputerScreenUnavailableError();
+      return { url: null, mimeType: "text/html", close: async () => undefined };
+    }
     const res = await fetch(this.url(`/computers/${computer.id}/screen-mode`), {
       method: "POST",
       headers: { ...this.headers(context, computer.botId), "content-type": "application/json" },
@@ -383,6 +405,13 @@ export class DockerSandboxProvider implements SandboxProvider {
     context: AdapterContext,
     controlToken?: string,
   ) {
+    // Screenless computer: a revoke has nothing to release and must succeed
+    // so the lease clears; a grant is simply unavailable. Never exec into
+    // the container looking for websockify that is not installed.
+    if (!(await this.hasScreen(context))) {
+      if (!interactive) return;
+      throw new ComputerScreenUnavailableError();
+    }
     const res = await fetch(this.url(`/computers/${computer.id}/screen-mode`), {
       method: "POST",
       headers: { ...this.headers(context, computer.botId), "content-type": "application/json" },
@@ -395,6 +424,12 @@ export class DockerSandboxProvider implements SandboxProvider {
       // containing Docker's 404. Preserve the gone signal so lease cleanup can
       // clear the stale providerRef instead of retrying the same dead container.
       if (/no such container/i.test(detail)) throw sandboxGoneError(computer);
+      // The container itself reports it has no screen stack (headless image
+      // reached despite the profile check): same contract as above.
+      if (/websockify is required|noVNC is required/i.test(detail)) {
+        if (!interactive) return;
+        throw new ComputerScreenUnavailableError();
+      }
       if ((await this.containerRunning(computer, context)) === false) {
         // The screen died with its container: a revoke has nothing left to release, while
         // an interactive grant needs the computer booted first.

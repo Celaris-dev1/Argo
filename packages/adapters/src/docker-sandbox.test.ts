@@ -292,6 +292,27 @@ describe("Docker sandbox", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("never asks a headless computer for a screen mode", async () => {
+    vi.stubEnv("ARGO_COMPUTER_HEADLESS", "1");
+    const fetchMock = vi.fn(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new DockerSandboxProvider("http://supervisor.test", "test-token");
+    const computer = { id: "computer", botId: "bot", kind: "docker" as const, providerRef: "computer" };
+
+    // A revoke succeeds locally so the control lease can clear instead of
+    // retrying an exec for websockify that the image does not contain.
+    await expect(provider.setScreenControl(computer, false, context, "lease-1")).resolves.toBe(
+      undefined,
+    );
+    await expect(
+      provider.connectScreen(computer, { view: "stream" }, context),
+    ).resolves.toMatchObject({ url: null });
+    await expect(provider.setScreenControl(computer, true, context, "lease-1")).rejects.toThrow(
+      "temporarily busy",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("sends no profile when no hook is configured", async () => {
     const fetchMock = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
       Response.json({ id: "computer" }),
