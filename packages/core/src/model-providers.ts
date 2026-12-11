@@ -355,12 +355,111 @@ export type ChatModelChoice = {
   title?: string;
   detail?: string;
   images?: boolean;
+  tier?: "free" | "paid";
 };
+
+/** Display names for Argo's hosted models; raw ids never reach the picker or chip. */
+const PRETTY_MODEL_NAMES: Record<string, string> = {
+  "gpt-6.1-sol": "GPT-6.1 Sol",
+  "gpt-6-astra": "GPT-6 Astra",
+  "glm-5.4": "GLM 5.4",
+  "glm-5.3-flash-abliterated": "GLM 5.3 Flash",
+  "glm-5.3-uncensored": "GLM 5.3 Uncensored",
+  "qwen4-35b-a3b-abliterated": "Qwen4 35B Abliterated",
+  "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash",
+  "deepseek-v4.1-flash-abliterated-fast": "DeepSeek V4.1 Flash Abliterated",
+  "deepseek-v4-pro-uncensored": "DeepSeek V4 Pro Uncensored",
+  "minimax-m3.1-flash": "MiniMax M3.1 Flash",
+  "kimi-k3.1-pro": "Kimi K3.1 Pro",
+  "aethos-symbiosis-v2": "AETHOS Symbiosis v2",
+  "aethos-palamedes": "AETHOS Palamedes",
+  "aethos-cerberus": "AETHOS Cerberus",
+  "aethos-daisanome-v1": "AETHOS Daisanome",
+};
+const PAID_MODEL_IDS = new Set(["gpt-6-astra", "glm-5.4", "glm-5.3-uncensored", "deepseek-v4-pro-uncensored"]);
+const FREE_MODEL_IDS = new Set([
+  "gpt-6.1-sol", "qwen4-35b-a3b-abliterated", "deepseek-v4.1-flash-fast",
+  "deepseek-v4.1-flash-abliterated-fast", "minimax-m3.1-flash", "kimi-k3.1-pro",
+  "aethos-symbiosis-v2", "aethos-palamedes", "aethos-cerberus", "aethos-daisanome-v1",
+]);
+const MODEL_BLURBS: Record<string, string> = {
+  "gpt-6.1-sol": "Free on every plan · smart, fast",
+  "gpt-6-astra": "Navigator / Desktop · strongest",
+  "glm-5.4": "Navigator / Desktop · coding",
+  "qwen4-35b-a3b-abliterated": "Free · uncensored, fast",
+  "deepseek-v4.1-flash-fast": "Free · fast",
+  "deepseek-v4.1-flash-abliterated-fast": "Free · uncensored",
+  "minimax-m3.1-flash": "Free · fast",
+  "kimi-k3.1-pro": "Free · long context",
+  "aethos-cerberus": "Free · fastest AETHOS",
+  "aethos-symbiosis-v2": "Free · AETHOS",
+  "aethos-palamedes": "Free · AETHOS",
+};
+const RECOMMENDED_MODEL_IDS = ["gpt-6.1-sol", "gpt-6-astra", "glm-5.4", "qwen4-35b-a3b-abliterated"];
+
+function bareModelId(modelId: string | undefined): string {
+  if (!modelId) return "";
+  const tail = modelId.trim().replace(/\s*\([^)]*\)\s*$/, "");
+  return (tail.includes("/") ? tail.slice(tail.lastIndexOf("/") + 1) : tail).toLowerCase();
+}
+
+/** Human name for a model id; unknown ids are title-cased, never shown raw-kebab. */
+export function prettyModelName(modelId: string | null | undefined): string {
+  if (!modelId) return "";
+  const bare = bareModelId(modelId);
+  if (PRETTY_MODEL_NAMES[bare]) return PRETTY_MODEL_NAMES[bare];
+  if (!bare.includes("-") && !bare.includes("_")) return modelId;
+  return bare.split(/[-_]/).filter(Boolean)
+    .map((part) => (/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(" ");
+}
+
+/** Plan tier for Argo's hosted models; undefined for bring-your-own-key models. */
+export function modelTier(modelId: string | undefined): "free" | "paid" | undefined {
+  const bare = bareModelId(modelId);
+  if (PAID_MODEL_IDS.has(bare)) return "paid";
+  if (FREE_MODEL_IDS.has(bare)) return "free";
+  return undefined;
+}
 
 /** Filter on full labels before shortening rows; saved/default choices stay first. */
 export function groupModelChoices(choices: readonly ChatModelChoice[], query: string) {
   const sections: { key: string; heading?: string; data: ChatModelChoice[] }[] = [];
-  for (const choice of filterModelChoices(choices, query)) {
+  const filtered = filterModelChoices(choices, query);
+  // Hosted models lead: Recommended, then Free, then Paid. The space default
+  // (key "") stays first and ungrouped; other models keep provider grouping.
+  if (filtered.some((choice) => choice.tier)) {
+    const rank = (choice: ChatModelChoice) => {
+      const index = RECOMMENDED_MODEL_IDS.indexOf(bareModelId(choice.modelId));
+      return index === -1 ? RECOMMENDED_MODEL_IDS.length : index;
+    };
+    const hosted = filtered.filter((choice) => choice.key && choice.tier);
+    const recommended = hosted.filter((choice) => rank(choice) < RECOMMENDED_MODEL_IDS.length)
+      .sort((a, b) => rank(a) - rank(b));
+    const rest = hosted.filter((choice) => !recommended.includes(choice));
+    const push = (key: string, heading: string, data: ChatModelChoice[]) => {
+      if (data.length) sections.push({ key, heading, data: data.map((c) => ({ ...c, title: c.title ?? prettyModelName(c.modelId) ?? c.label })) });
+    };
+    push("recommended", "Recommended", recommended);
+    push("free", "Free", rest.filter((c) => c.tier === "free"));
+    push("paid", "Navigator / Desktop", rest.filter((c) => c.tier === "paid"));
+    const placed = new Set(sections.flatMap((section) => section.data.map((c) => c.key)));
+    const defaults = filtered.filter((choice) => !choice.key);
+    if (defaults.length) sections.unshift({ key: "ungrouped", data: defaults });
+    for (const choice of filtered) {
+      if (!choice.key || placed.has(choice.key)) continue;
+      const vendor = choice.modelLabel?.match(/^([^:]+): (.+)$/);
+      const heading = choice.providerLabel
+        ? vendor?.[1] ? withConnectionName(vendor[1], choice.providerLabel) : choice.providerLabel
+        : undefined;
+      const key = heading ? `provider:${heading}` : "ungrouped-rest";
+      let section = sections.find((entry) => entry.key === key);
+      if (!section) { section = { key, heading, data: [] }; sections.push(section); }
+      section.data.push({ ...choice, title: choice.title ?? vendor?.[2] ?? choice.modelLabel ?? choice.label });
+    }
+    return sections;
+  }
+  for (const choice of filtered) {
     // The catalog has no vendor field. Its display convention is "Vendor: Model".
     const vendor = choice.modelLabel?.match(/^([^:]+): (.+)$/);
     const heading = choice.providerLabel
@@ -406,7 +505,18 @@ export function chatModelChoices(
       modelId: saved?.modelId,
     });
   }
-  return choices.concat(connected);
+  return choices.concat(connected).map((choice) => {
+    const tier = modelTier(choice.modelId);
+    const blurb = MODEL_BLURBS[bareModelId(choice.modelId)];
+    return {
+      ...choice,
+      ...(tier ? { tier } : {}),
+      ...(blurb && !choice.detail ? { detail: blurb } : {}),
+      ...(choice.modelId && PRETTY_MODEL_NAMES[bareModelId(choice.modelId)]
+        ? { title: PRETTY_MODEL_NAMES[bareModelId(choice.modelId)] }
+        : {}),
+    };
+  });
 }
 
 /**

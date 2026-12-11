@@ -11,7 +11,9 @@ import {
   filterModelCatalog,
   filterModelChoices,
   groupModelChoices,
+  modelTier,
   pickCatalogModelId,
+  prettyModelName,
   popularModelProvidersFirst,
   resolveSelectableModelId,
   savedCompatibleModelIds,
@@ -600,5 +602,26 @@ describe("connectionMaxTokensField", () => {
     expect(connectionMaxTokensField("openai-compatible", 8_000)).toBe("8000");
     expect(connectionMaxTokensField("anthropic", undefined)).toBe("");
     expect(connectionMaxTokensField("anthropic", 2_000)).toBe("2000");
+  });
+});
+
+describe("hosted model names and tiers", () => {
+  it("pretty-names hosted ids and tiers paid models", () => {
+    expect(prettyModelName("gpt-6.1-sol")).toBe("GPT-6.1 Sol");
+    expect(prettyModelName("openai/gpt-6-astra")).toBe("GPT-6 Astra");
+    expect(prettyModelName("some-new-model")).toBe("Some New Model");
+    expect(modelTier("gpt-6-astra")).toBe("paid");
+    expect(modelTier("glm-5.4")).toBe("paid");
+    expect(modelTier("gpt-6.1-sol")).toBe("free");
+    expect(modelTier("claude-sonnet")).toBeUndefined();
+  });
+  it("groups hosted models Recommended, Free, Paid after the space default", () => {
+    const connected = ["glm-5.4", "minimax-m3.1-flash", "gpt-6-astra", "gpt-6.1-sol"].map((id) => ({
+      key: `argo::${id}`, provider: "argo", modelId: id, label: id,
+    }));
+    const sections = groupModelChoices(chatModelChoices(connected, "", "Space default · Qwen"), "");
+    expect(sections.map((section) => section.heading)).toEqual([undefined, "Recommended", "Free"]);
+    expect(sections[1]?.data.map((c) => c.title)).toEqual(["GPT-6.1 Sol", "GPT-6 Astra", "GLM 5.4"]);
+    expect(sections[1]?.data.map((c) => c.tier)).toEqual(["free", "paid", "paid"]);
   });
 });
