@@ -297,7 +297,12 @@ describe("Docker sandbox", () => {
     const fetchMock = vi.fn(async () => Response.json({}));
     vi.stubGlobal("fetch", fetchMock);
     const provider = new DockerSandboxProvider("http://supervisor.test", "test-token");
-    const computer = { id: "computer", botId: "bot", kind: "docker" as const, providerRef: "computer" };
+    const computer = {
+      id: "computer",
+      botId: "bot",
+      kind: "docker" as const,
+      providerRef: "computer",
+    };
 
     // A revoke succeeds locally so the control lease can clear instead of
     // retrying an exec for websockify that the image does not contain.
