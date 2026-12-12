@@ -612,6 +612,7 @@ describe("hosted model names and tiers", () => {
     expect(prettyModelName("some-new-model")).toBe("Some New Model");
     expect(modelTier("gpt-6-astra")).toBe("paid");
     expect(modelTier("glm-5.4")).toBe("paid");
+    expect(modelTier("kimi-k3.1-pro")).toBe("paid");
     expect(modelTier("gpt-6.1-sol")).toBe("free");
     expect(modelTier("claude-sonnet")).toBeUndefined();
   });

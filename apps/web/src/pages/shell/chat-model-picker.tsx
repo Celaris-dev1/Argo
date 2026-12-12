@@ -52,7 +52,7 @@ export function ChatModelPicker({
         >
           {choices.map((choice) => (
             <NativeSelectOption key={choice.key} value={choice.key}>
-              {choice.label}{choice.tier ? ` · ${choice.tier === "free" ? t`Free` : t`Paid`}` : ""}
+              {choice.label}{choice.tier ? ` · ${choice.tier === "free" ? t`Free` : "Navigator / Desktop"}` : ""}
             </NativeSelectOption>
           ))}
         </NativeSelect>
@@ -130,7 +130,7 @@ export function ChatModelPicker({
                       </span>
                       {choice.tier ? (
                         <span className="shrink-0 rounded-full border border-input px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                          {choice.tier === "free" ? t`Free` : t`Paid`}
+                          {choice.tier === "free" ? t`Free` : "Navigator / Desktop"}
                         </span>
                       ) : null}
                       {choice.images === false ? (
