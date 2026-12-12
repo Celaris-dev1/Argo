@@ -15,7 +15,6 @@ import {
   FolderOpen,
   Gauge,
   Link2,
-  LogOut,
   MessagesSquare,
   Plug,
   ScrollText,
@@ -35,7 +34,6 @@ type Props = {
   initials: string | null;
   image?: string | null;
   logos?: Array<{ name: string; logo?: string | null }>;
-  email?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onIntegrations: () => void;
@@ -47,9 +45,6 @@ type Props = {
   onSettings: () => void;
   onUsage: () => void;
   onInvite?: () => void;
-  onLogOut: () => void;
-  signingOut: boolean;
-  logOutError: string | null;
 };
 
 // Marks are 24px wide, overlap by 2px, and need 2px for the outer ring.
@@ -63,7 +58,6 @@ export function SidebarFooter({
   initials,
   image,
   logos = [],
-  email,
   open,
   onOpenChange,
   onIntegrations,
@@ -75,9 +69,6 @@ export function SidebarFooter({
   onSettings,
   onUsage,
   onInvite,
-  onLogOut,
-  signingOut,
-  logOutError,
 }: Props) {
   const { t } = useLingui();
   const update = useSidebarUpdate();
@@ -141,9 +132,6 @@ export function SidebarFooter({
               className="mb-1 min-w-0 border-b border-border px-2.5 py-2.5"
             >
               <p className="truncate text-sm font-medium">{name}</p>
-              {email && email !== name ? (
-                <p className="truncate text-xs text-muted-foreground">{email}</p>
-              ) : null}
             </div>
             {mini ? (
               <Button
@@ -190,17 +178,6 @@ export function SidebarFooter({
                 <Trans>Board</Trans>
               </Button>
             ) : null}
-            {links.map((link) => (
-              <Button
-                key={link.id}
-                variant="ghost"
-                className="h-9 w-full justify-start gap-2.5 font-normal"
-                onClick={() => onLink?.(link)}
-              >
-                <Link2 className="text-muted-foreground" strokeWidth={1.75} />
-                {link.label}
-              </Button>
-            ))}
             <Button
               variant="ghost"
               className="h-9 w-full justify-start gap-2.5 font-normal"
@@ -231,6 +208,17 @@ export function SidebarFooter({
                 <Trans>Invite friends</Trans>
               </Button>
             ) : null}
+            {links.map((link) => (
+              <Button
+                key={link.id}
+                variant="ghost"
+                className="h-9 w-full justify-start gap-2.5 font-normal"
+                onClick={() => onLink?.(link)}
+              >
+                <Link2 className="text-muted-foreground" strokeWidth={1.75} />
+                {link.label}
+              </Button>
+            ))}
             <a
               className={`${buttonVariants({ variant: "ghost" })} h-9 w-full justify-start gap-2.5 font-normal`}
               href="https://github.com/celaris-dev1/argo/blob/main/docs/self-host.md"
@@ -249,21 +237,6 @@ export function SidebarFooter({
               <MessagesSquare className="text-muted-foreground" strokeWidth={1.75} />
               <Trans>Discord</Trans>
             </a>
-            <div className="my-1 border-t border-border" />
-            <Button
-              variant="ghost"
-              className="h-9 w-full justify-start gap-2.5 font-normal"
-              disabled={signingOut}
-              onClick={onLogOut}
-            >
-              <LogOut className="text-muted-foreground" strokeWidth={1.75} />
-              <Trans>Log out</Trans>
-            </Button>
-            {logOutError ? (
-              <p role="alert" className="px-2.5 pt-1 pb-2 text-[13px] text-destructive">
-                {logOutError}
-              </p>
-            ) : null}
           </PopoverContent>
         ) : null}
       </Popover>

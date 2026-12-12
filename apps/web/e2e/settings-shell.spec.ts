@@ -102,7 +102,7 @@ test("settings shell is two-pane and deep-links Models Memory Voice Usage", asyn
   const menu = page.locator('[data-slot="popover-content"]');
   await expect(menu.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await expect(menu.getByRole("button", { name: "Usage", exact: true })).toBeVisible();
-  await expect(menu.getByRole("button", { name: "Log out", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Log out", exact: true })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "settings-account-menu-lean");
   await page.keyboard.press("Escape");
 
@@ -114,6 +114,8 @@ test("settings shell is two-pane and deep-links Models Memory Voice Usage", asyn
   );
   await expect(settings.getByRole("heading", { name: "General", exact: true })).toBeVisible();
   await expect(settings.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await expect(settings.getByText(`settings-shell-${stamp}@argo.test`)).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Log out", exact: true })).toBeVisible();
   await expect(settings.getByTestId("response-streaming-toggle")).toBeHidden();
   await settings.getByTestId("advanced-settings").locator("button[aria-expanded]").click();
   const streamReplies = settings.getByTestId("response-streaming-toggle");

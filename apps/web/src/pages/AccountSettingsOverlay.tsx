@@ -59,6 +59,7 @@ import {
   getResponseStreamingPreference,
   setResponseStreamingPreference,
 } from "../lib/response-streaming";
+import { useSignOut } from "../lib/sign-out";
 import {
   getToolActivityPreference,
   setToolActivityPreference,
@@ -269,6 +270,7 @@ export function GeneralSettingsPanels({
             }
           />
         )}
+        <LogOutRow />
       </SettingsGroup>
 
       <SettingsGroup title={<Trans>Preferences</Trans>}>
@@ -472,6 +474,36 @@ export function GeneralSettingsPanels({
 
       <AccountAccess onSecurity={setAccountSecurity} />
     </div>
+  );
+}
+
+/** Signing out lives in Settings, not the account menu. */
+function LogOutRow() {
+  const [error, setError] = useState<string | null>(null);
+  const { signingOut, logOut } = useSignOut("/sign-in", setError);
+  return (
+    <SettingsRow
+      label={<Trans>Log out</Trans>}
+      control={
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={signingOut}
+          onClick={() => {
+            setError(null);
+            void logOut();
+          }}
+        >
+          <Trans>Log out</Trans>
+        </Button>
+      }
+    >
+      {error ? (
+        <p role="alert" className="mt-2 text-[12.5px] text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </SettingsRow>
   );
 }
 
