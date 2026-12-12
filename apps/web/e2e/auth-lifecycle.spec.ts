@@ -1,6 +1,12 @@
 import type { Request } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { captureScreenshot, completeOnboarding, signup, signupThroughForm } from "./helpers";
+import {
+  captureScreenshot,
+  completeOnboarding,
+  openUserSettings,
+  signup,
+  signupThroughForm,
+} from "./helpers";
 
 test(
   "sign-up stays blank until session and sign-in options are ready",
@@ -131,8 +137,16 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   await page.getByRole("button", { name: new RegExp(userName, "i") }).click();
   await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Usage", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
+  // Email and signing out live in Settings, not the account menu.
+  await expect(page.getByRole("button", { name: "Log out" })).toHaveCount(0);
+  await expect(page.getByText(email)).toHaveCount(0);
   await captureScreenshot(page, testInfo, "36-account-menu");
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const accountSettings = page.getByTestId("user-settings");
+  await expect(accountSettings).toBeVisible();
+  await expect(accountSettings.getByText(email)).toBeVisible();
+  await expect(accountSettings.getByRole("button", { name: "Log out" })).toBeVisible();
 
   await page.route("**/api/auth/sign-out", (route) => route.fulfill({ status: 500, body: "" }), {
     times: 1,
@@ -141,7 +155,6 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   await expect(
     page.getByRole("alert").filter({ hasText: "Could not log out. Try again." }),
   ).toBeVisible();
-  await expect(page.getByPlaceholder("Message Chief")).toBeVisible();
   await captureScreenshot(page, testInfo, "36-account-menu-logout-error");
   await page.unroute("**/api/auth/sign-out");
 
@@ -284,7 +297,7 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
   await captureScreenshot(page, testInfo, "41-password-changed");
   await settings.getByRole("button", { name: "Close user settings" }).click();
 
-  await page.getByRole("button", { name: new RegExp(userName, "i") }).click();
+  await openUserSettings(page);
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.getByRole("link", { name: "Forgot password?" })).toBeVisible();
   await page.getByRole("link", { name: "Forgot password?" }).click();

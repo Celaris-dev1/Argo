@@ -19,7 +19,6 @@ import { useBilling } from "../../components/SubscriptionGate";
 import { formatBillingDate } from "../../lib/billing";
 import type { BotsSidebarDensity } from "../../lib/bots-sidebar-density-pref";
 import type { Panel } from "../../lib/right-panel-state";
-import { useSignOut } from "../../lib/sign-out";
 import { ActivityList } from "../ActivityList";
 import { SpaceSearchResults } from "../SpaceSearch";
 import type { SettingsSection } from "../shell-overlay";
@@ -300,12 +299,6 @@ function ShellSidebarFooter({
   const [menuOpen, setMenuOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const referral = billing?.referral;
-  const [logOutError, setLogOutError] = useState<string | null>(null);
-  const { signingOut, logOut } = useSignOut("/sign-in", (message) => {
-    // A failed sign-out reloads the page: reopen the menu so its error shows.
-    setMenuOpen(true);
-    setLogOutError(message);
-  });
   const { label: userName, initial: initials } = accountDisplay(user ?? {}, t`You`);
   const day = freeUntil ? formatBillingDate(freeUntil, i18n.locale || "en") : "";
   return (
@@ -328,12 +321,8 @@ function ShellSidebarFooter({
         name={userName}
         initials={initials}
         image={user?.image}
-        email={user?.email}
         open={menuOpen}
-        onOpenChange={(open) => {
-          setMenuOpen(open);
-          if (!open) setLogOutError(null);
-        }}
+        onOpenChange={setMenuOpen}
         onIntegrations={() => {
           setMenuOpen(false);
           openIntegrations();
@@ -378,12 +367,6 @@ function ShellSidebarFooter({
               }
             : undefined
         }
-        onLogOut={() => {
-          setLogOutError(null);
-          void logOut();
-        }}
-        signingOut={signingOut}
-        logOutError={logOutError}
       />
       {referral ? (
         <InviteDialog referral={referral} open={inviteOpen} onOpenChange={setInviteOpen} />

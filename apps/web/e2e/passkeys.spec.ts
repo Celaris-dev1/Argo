@@ -62,7 +62,7 @@ test("adds a passkey after signup and signs in with it", async ({ page }, testIn
       (response) => response.url().includes("/passkey/verify-authentication") && response.ok(),
     );
   let signedIn = verified();
-  await account.click();
+  await openUserSettings(page);
   await page.getByRole("button", { name: "Log out" }).click();
   await signedIn;
   await expect(account).toBeVisible();
@@ -70,7 +70,7 @@ test("adds a passkey after signup and signs in with it", async ({ page }, testIn
 
   // Without a touch, autofill waits, and the button signs in.
   await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
-  await account.click();
+  await openUserSettings(page);
   await page.getByRole("button", { name: "Log out" }).click();
   const signIn = page.getByRole("button", { name: "Sign in with passkey" });
   await expect(signIn).toBeVisible();

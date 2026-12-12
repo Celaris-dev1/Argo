@@ -3066,6 +3066,7 @@ msgstr "Забыли пароль?"
 
 #: src/components/ModelCredits.tsx
 #: src/pages/model-settings/model-picker.tsx
+#: src/pages/shell/chat-model-picker.tsx
 msgid "Free"
 msgstr "Бесплатно"
 
@@ -3605,7 +3606,7 @@ msgid "Local computer access requires the latest desktop app."
 msgstr ""
 
 #: src/components/ModelCredits.tsx
-#: src/components/SidebarFooter.tsx
+#: src/pages/AccountSettingsOverlay.tsx
 #: src/pages/Paywall.tsx
 msgid "Log out"
 msgstr "Выйти"
@@ -4013,6 +4014,10 @@ msgstr "Назовите эту задачу"
 
 #: src/pages/shell/create-bot-dialog.tsx
 msgid "Name your Bot"
+msgstr ""
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Navigator / Desktop model. On Scout your bot answers with a free model instead."
 msgstr ""
 
 #: src/lib/roster-status.ts
@@ -5329,6 +5334,10 @@ msgstr "Безопасность"
 
 #: src/pages/PluginsOverlay.tsx
 msgid "Security & Ops"
+msgstr ""
+
+#: src/pages/shell/bot-panel.tsx
+msgid "See plans"
 msgstr ""
 
 #: src/pages/shell/chat-header.tsx

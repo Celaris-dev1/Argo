@@ -3066,6 +3066,7 @@ msgstr "忘记密码？"
 
 #: src/components/ModelCredits.tsx
 #: src/pages/model-settings/model-picker.tsx
+#: src/pages/shell/chat-model-picker.tsx
 msgid "Free"
 msgstr "免费"
 
@@ -3605,7 +3606,7 @@ msgid "Local computer access requires the latest desktop app."
 msgstr "访问本机电脑需要最新版桌面应用。"
 
 #: src/components/ModelCredits.tsx
-#: src/components/SidebarFooter.tsx
+#: src/pages/AccountSettingsOverlay.tsx
 #: src/pages/Paywall.tsx
 msgid "Log out"
 msgstr "退出登录"
@@ -4014,6 +4015,10 @@ msgstr "给这个例行任务命名"
 #: src/pages/shell/create-bot-dialog.tsx
 msgid "Name your Bot"
 msgstr "给 Bot 命名"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Navigator / Desktop model. On Scout your bot answers with a free model instead."
+msgstr ""
 
 #: src/lib/roster-status.ts
 msgid "Needs an answer"
@@ -5330,6 +5335,10 @@ msgstr "安全"
 #: src/pages/PluginsOverlay.tsx
 msgid "Security & Ops"
 msgstr "安全与运维"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "See plans"
+msgstr ""
 
 #: src/pages/shell/chat-header.tsx
 msgid "Select a bot"

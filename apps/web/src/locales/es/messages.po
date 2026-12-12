@@ -3066,6 +3066,7 @@ msgstr "¿Olvidaste la contraseña?"
 
 #: src/components/ModelCredits.tsx
 #: src/pages/model-settings/model-picker.tsx
+#: src/pages/shell/chat-model-picker.tsx
 msgid "Free"
 msgstr "Gratis"
 
@@ -3605,7 +3606,7 @@ msgid "Local computer access requires the latest desktop app."
 msgstr "El acceso a la computadora local requiere la versión más reciente de la app de escritorio."
 
 #: src/components/ModelCredits.tsx
-#: src/components/SidebarFooter.tsx
+#: src/pages/AccountSettingsOverlay.tsx
 #: src/pages/Paywall.tsx
 msgid "Log out"
 msgstr "Cerrar sesión"
@@ -4014,6 +4015,10 @@ msgstr "Nombra esta rutina"
 #: src/pages/shell/create-bot-dialog.tsx
 msgid "Name your Bot"
 msgstr "Ponle nombre a tu bot"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Navigator / Desktop model. On Scout your bot answers with a free model instead."
+msgstr ""
 
 #: src/lib/roster-status.ts
 msgid "Needs an answer"
@@ -5330,6 +5335,10 @@ msgstr "Seguridad"
 #: src/pages/PluginsOverlay.tsx
 msgid "Security & Ops"
 msgstr "Seguridad y operaciones"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "See plans"
+msgstr ""
 
 #: src/pages/shell/chat-header.tsx
 msgid "Select a bot"

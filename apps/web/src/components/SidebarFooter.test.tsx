@@ -35,7 +35,6 @@ async function render(
   onBoard?: () => void,
   logos?: Array<{ name: string; logo?: string }>,
 ) {
-  const email = "account@argo.test";
   await act(async () =>
     root.render(
       <DesktopUpdatesProvider>
@@ -49,7 +48,6 @@ async function render(
             .slice(0, 2)
             .toUpperCase()}
           image={image}
-          email={email}
           open
           onOpenChange={() => {}}
           onIntegrations={onIntegrations}
@@ -58,9 +56,7 @@ async function render(
           onArtifacts={() => {}}
           onSettings={() => {}}
           onUsage={() => {}}
-          onLogOut={() => {}}
-          signingOut={false}
-          logOutError={null}
+          links={[{ id: "report", label: "Report a bug", path: "/report", trusted: true }]}
         />
         <Toaster />
       </DesktopUpdatesProvider>,
@@ -146,10 +142,12 @@ it("opens integrations and keeps the existing account actions and links", async 
     "Artifacts",
     "Board",
     "Usage",
+    "Report a bug",
     "Docs",
     "Discord",
-    "Log out",
   ]);
+  // Email and signing out live in Settings, not the account menu.
+  expect(menu.textContent).not.toContain("@");
   expect(host.querySelector('[data-testid="user-menu-trigger"]')?.getAttribute("aria-label")).toBe(
     "Account menu for Demo User",
   );
