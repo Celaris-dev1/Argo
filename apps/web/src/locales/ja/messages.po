@@ -3066,6 +3066,7 @@ msgstr "パスワードをお忘れですか？"
 
 #: src/components/ModelCredits.tsx
 #: src/pages/model-settings/model-picker.tsx
+#: src/pages/shell/chat-model-picker.tsx
 msgid "Free"
 msgstr "無料"
 
@@ -3605,7 +3606,7 @@ msgid "Local computer access requires the latest desktop app."
 msgstr "ローカルコンピューターへのアクセスには最新のデスクトップアプリが必要です。"
 
 #: src/components/ModelCredits.tsx
-#: src/components/SidebarFooter.tsx
+#: src/pages/AccountSettingsOverlay.tsx
 #: src/pages/Paywall.tsx
 msgid "Log out"
 msgstr "ログアウト"
@@ -4014,6 +4015,10 @@ msgstr "ルーティンに名前を付ける"
 #: src/pages/shell/create-bot-dialog.tsx
 msgid "Name your Bot"
 msgstr "ボットに名前を付ける"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Navigator / Desktop model. On Scout your bot answers with a free model instead."
+msgstr ""
 
 #: src/lib/roster-status.ts
 msgid "Needs an answer"
@@ -5329,6 +5334,10 @@ msgstr "セキュリティ"
 
 #: src/pages/PluginsOverlay.tsx
 msgid "Security & Ops"
+msgstr ""
+
+#: src/pages/shell/bot-panel.tsx
+msgid "See plans"
 msgstr ""
 
 #: src/pages/shell/chat-header.tsx
