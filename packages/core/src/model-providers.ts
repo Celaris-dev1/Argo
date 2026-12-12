@@ -376,10 +376,10 @@ const PRETTY_MODEL_NAMES: Record<string, string> = {
   "aethos-cerberus": "AETHOS Cerberus",
   "aethos-daisanome-v1": "AETHOS Daisanome",
 };
-const PAID_MODEL_IDS = new Set(["gpt-6-astra", "glm-5.4", "glm-5.3-uncensored", "deepseek-v4-pro-uncensored"]);
+const PAID_MODEL_IDS = new Set(["gpt-6-astra", "glm-5.4", "glm-5.3-flash-abliterated", "glm-5.3-uncensored", "deepseek-v4-pro-uncensored", "kimi-k3.1-pro"]);
 const FREE_MODEL_IDS = new Set([
   "gpt-6.1-sol", "qwen4-35b-a3b-abliterated", "deepseek-v4.1-flash-fast",
-  "deepseek-v4.1-flash-abliterated-fast", "minimax-m3.1-flash", "kimi-k3.1-pro",
+  "deepseek-v4.1-flash-abliterated-fast", "minimax-m3.1-flash",
   "aethos-symbiosis-v2", "aethos-palamedes", "aethos-cerberus", "aethos-daisanome-v1",
 ]);
 const MODEL_BLURBS: Record<string, string> = {
@@ -390,7 +390,7 @@ const MODEL_BLURBS: Record<string, string> = {
   "deepseek-v4.1-flash-fast": "Free · fast",
   "deepseek-v4.1-flash-abliterated-fast": "Free · uncensored",
   "minimax-m3.1-flash": "Free · fast",
-  "kimi-k3.1-pro": "Free · long context",
+  "kimi-k3.1-pro": "Navigator / Desktop · long context",
   "aethos-cerberus": "Free · fastest AETHOS",
   "aethos-symbiosis-v2": "Free · AETHOS",
   "aethos-palamedes": "Free · AETHOS",
@@ -510,7 +510,8 @@ export function chatModelChoices(
     const blurb = MODEL_BLURBS[bareModelId(choice.modelId)];
     return {
       ...choice,
-      ...(tier ? { tier } : {}),
+      // Argo's hosted models all read images; catalog flags lag the gateway.
+      ...(tier ? { tier, images: true } : {}),
       ...(blurb && !choice.detail ? { detail: blurb } : {}),
       ...(choice.modelId && PRETTY_MODEL_NAMES[bareModelId(choice.modelId)]
         ? { title: PRETTY_MODEL_NAMES[bareModelId(choice.modelId)] }
