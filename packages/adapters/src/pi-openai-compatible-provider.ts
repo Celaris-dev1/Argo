@@ -16,7 +16,12 @@ import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { Agent } from "undici";
-import { declaredVisionModelIds, inputModalities } from "./model-modalities.js";
+import {
+  ALL_VISION_MODELS,
+  declaredVisionModelIds,
+  inputModalities,
+  visionDeclared,
+} from "./model-modalities.js";
 import type { ResolveHostname } from "./network-address.js";
 import { createAddressCheckedLookup } from "./network-address.js";
 import type { OpenAiCompatibleUrlPolicy } from "./openai-compatible-url.js";
@@ -302,9 +307,9 @@ export function openAiCompatibleCatalogProvider(): Provider {
   // declared vision models are registered here too. A declared placeholder id
   // upgrades the placeholder in place: Models.getModel returns the first match.
   const visionIds = openAiCompatibleVisionModelIds();
-  const placeholderAcceptsImages = visionIds.has(OPENAI_COMPATIBLE_CATALOG_MODEL_ID);
+  const placeholderAcceptsImages = visionDeclared(visionIds, OPENAI_COMPATIBLE_CATALOG_MODEL_ID);
   const visionModels = [...visionIds]
-    .filter((id) => id !== OPENAI_COMPATIBLE_CATALOG_MODEL_ID)
+    .filter((id) => id !== OPENAI_COMPATIBLE_CATALOG_MODEL_ID && id !== ALL_VISION_MODELS)
     .map((id) => openAiCompatibleModel(id, OPENAI_COMPAT_BASE, false, true));
   return openAiCompatibleProvider([
     {
@@ -342,7 +347,8 @@ export function registerOpenAiCompatibleRuntime(
 ): MutableModels {
   const baseUrl = normalizeOpenAiCompatibleBaseUrl(opts.baseUrl);
   const modelId = opts.modelId.trim();
-  const acceptsImages = opts.acceptsImages || openAiCompatibleVisionModelIds().has(modelId);
+  const acceptsImages =
+    opts.acceptsImages || visionDeclared(openAiCompatibleVisionModelIds(), modelId);
   models.setProvider(
     openAiCompatibleProvider(
       [

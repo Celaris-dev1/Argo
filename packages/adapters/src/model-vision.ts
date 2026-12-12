@@ -2,12 +2,14 @@ import { canonicalPiProviderId } from "@argo/contracts";
 import type { Models } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { DEFAULT_OPENROUTER_MODEL_ID } from "./deployment-model.js";
+import { visionDeclared } from "./model-modalities.js";
 import { liveModelSibling, withLiveImageInput } from "./pi-live-model.js";
 import { registerLocalProvider } from "./pi-local-provider.js";
 import { applyPiModelCompatibility } from "./pi-model-compat.js";
 import { CHATGPT_OAUTH_PROVIDER } from "./pi-oauth.js";
 import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
+  openAiCompatibleVisionModelIds,
   registerOpenAiCompatibleCatalog,
 } from "./pi-openai-compatible-provider.js";
 import { resolveRuntimeModel } from "./pi-runtime-models.js";
@@ -93,6 +95,12 @@ export function modelAcceptsImageInput(
   const resolved = resolveModelRefForVisionCheck(provider, modelId);
   if (!resolved.provider || !resolved.id) return false;
   if (acceptsImages && resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID) return true;
+  // An operator declaration covers ids the catalog cannot list, including `*` for all of them.
+  if (
+    resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID &&
+    visionDeclared(openAiCompatibleVisionModelIds(), resolved.id)
+  )
+    return true;
 
   const models = catalogModels();
   let model = models.getModel(resolved.provider, resolved.id);
@@ -121,7 +129,8 @@ export function filterImageReturningComputerTools<T extends { name: string }>(
 /** Attachment admission needs proof, unlike conservative screenshot tool gating. */
 export function knownModelImageInput(provider: string, modelId: string): boolean | undefined {
   const resolved = resolveModelRefForVisionCheck(provider, modelId);
-  if (resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID) return undefined;
+  if (resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID)
+    return visionDeclared(openAiCompatibleVisionModelIds(), resolved.id) ? true : undefined;
   const model = catalogModels().getModel(resolved.provider, resolved.id);
   return model ? model.input.includes("image") : undefined;
 }

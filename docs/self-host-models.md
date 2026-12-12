@@ -66,7 +66,8 @@ ARGO_LOCAL_MODELS=qwen3:4b,llama3.1:8b,qwen3-vl
 ARGO_LOCAL_MODELS_URL=http://127.0.0.1:11434/v1
 ARGO_LOCAL_CONTEXT_WINDOW=32768
 ARGO_LOCAL_MAX_TOKENS=4096
-# Optional: model ids on this endpoint that accept images (screenshot computer tools).
+# Optional: model ids on this endpoint that accept images (image attachments and
+# screenshot computer tools), or * when every model on the endpoint does.
 ARGO_LOCAL_VISION_MODELS=qwen3-vl
 ```
 

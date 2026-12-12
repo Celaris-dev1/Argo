@@ -5,7 +5,10 @@
  * a vision model through a gateway declare it here.
  */
 
-/** Comma-separated model ids the operator declares vision-capable. */
+/** Declares every model on the endpoint vision-capable, including ids added later. */
+export const ALL_VISION_MODELS = "*";
+
+/** Comma-separated model ids the operator declares vision-capable, or `*` for all of them. */
 export function declaredVisionModelIds(envName: string): ReadonlySet<string> {
   return new Set(
     (process.env[envName] ?? "")
@@ -13,6 +16,10 @@ export function declaredVisionModelIds(envName: string): ReadonlySet<string> {
       .map((id) => id.trim())
       .filter((id) => id.length > 0),
   );
+}
+
+export function visionDeclared(ids: ReadonlySet<string>, modelId: string): boolean {
+  return ids.has(ALL_VISION_MODELS) || ids.has(modelId);
 }
 
 export function inputModalities(acceptsImages: boolean): ("text" | "image")[] {
