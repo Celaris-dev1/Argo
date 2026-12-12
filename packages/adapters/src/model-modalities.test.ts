@@ -118,6 +118,37 @@ describe("operator-declared vision modalities", () => {
     );
   });
 
+  it("declares every local model vision-capable with a wildcard", async () => {
+    await withEnv(
+      { ARGO_LOCAL_MODELS: "hosted-a,hosted-b", [LOCAL_VISION_ENV]: "*" },
+      async () => {
+        const { localProvider } = await import("./pi-local-provider.js");
+        const { knownModelImageInput, modelAcceptsImageInput, runtimeModelAcceptsImages } =
+          await import("./model-vision.js");
+        for (const model of localProvider()?.getModels() ?? []) {
+          expect(model.input).toContain("image");
+          expect(knownModelImageInput("local", model.id)).toBe(true);
+          expect(modelAcceptsImageInput("local", model.id)).toBe(true);
+          expect(runtimeModelAcceptsImages("local", model.id)).toBe(true);
+        }
+      },
+    );
+  });
+
+  it("declares every openai-compatible model vision-capable with a wildcard", async () => {
+    await withEnv({ [VISION_ENV]: "*" }, async () => {
+      const { knownModelImageInput, modelAcceptsImageInput } = await import("./model-vision.js");
+      const { openAiCompatibleCatalogProvider } = await import(
+        "./pi-openai-compatible-provider.js"
+      );
+      expect(modelAcceptsImageInput(OPENAI_COMPATIBLE_PROVIDER_ID, "any-hosted-id")).toBe(true);
+      expect(knownModelImageInput(OPENAI_COMPATIBLE_PROVIDER_ID, "any-hosted-id")).toBe(true);
+      const models = openAiCompatibleCatalogProvider().getModels();
+      expect(models.map((m) => m.id)).not.toContain("*");
+      expect(models.every((m) => m.input.includes("image"))).toBe(true);
+    });
+  });
+
   it("dedupes a repeated id in the comma-separated vision env", async () => {
     await withEnv({ [VISION_ENV]: "gpt4o-vision, gpt4o-vision ,gpt4o-vision" }, async () => {
       const { declaredVisionModelIds } = await import("./model-modalities.js");

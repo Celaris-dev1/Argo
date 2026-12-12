@@ -5,7 +5,7 @@ import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { z } from "zod";
 
-import { declaredVisionModelIds, inputModalities } from "./model-modalities.js";
+import { declaredVisionModelIds, inputModalities, visionDeclared } from "./model-modalities.js";
 /**
  * Local OpenAI-compatible model server (Ollama, LM Studio, llama.cpp, MLX).
  * Keyless servers get a placeholder because Models hides providers with no
@@ -76,7 +76,7 @@ function localModel(id: string): Model<"openai-completions"> {
     baseUrl: localBaseUrl(),
     reasoning: false,
     compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
-    input: inputModalities(localVisionModelIds().has(id)),
+    input: inputModalities(visionDeclared(localVisionModelIds(), id)),
     // Runs on the operator's own hardware, so there is nothing to bill.
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: tokenLimit("ARGO_LOCAL_CONTEXT_WINDOW", DEFAULT_CONTEXT_WINDOW),
