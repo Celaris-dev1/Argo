@@ -23,6 +23,11 @@ type QueueDeps = Pick<Deps, "prisma" | "jobs"> &
     events?: Pick<ThreadEvents, "append">;
   };
 const STALE_MS = 10 * 60_000;
+// After the heartbeat goes stale the update is only marked interrupted: a worker
+// that lost the database aborts itself, but provider calls may still settle.
+// An hour with no heartbeat or settlement means that worker is gone; keeping the
+// reservation past then wedges the computer forever.
+const INTERRUPTED_RELEASE_MS = 60 * 60_000;
 // reserving: claimed, provider release not started. revoking: call not returned.
 // revoked: provider release returned, lease write still missing.
 const UNCONFIRMED_HANDBACK_STATUSES = ["reserving", "revoking"] as const;
@@ -600,6 +605,10 @@ export async function reconcileComputerUpdates(deps: Pick<Deps, "prisma" | "jobs
       OR: [
         { status: "queued" },
         { status: "running", updatedAt: { lt: new Date(Date.now() - STALE_MS) } },
+        {
+          status: "interrupted",
+          updatedAt: { lt: new Date(Date.now() - INTERRUPTED_RELEASE_MS) },
+        },
         { status: "reserving", updatedAt: { lt: new Date(Date.now() - STALE_MS) } },
         { status: "revoking", updatedAt: { lt: new Date(Date.now() - STALE_MS) } },
         { status: "revoked", updatedAt: { lt: new Date(Date.now() - STALE_MS) } },
@@ -651,14 +660,40 @@ export async function reconcileComputerUpdates(deps: Pick<Deps, "prisma" | "jobs
           data: { maintenanceId: null },
         });
       });
+    } else if (update.status === "interrupted") {
+      await deps.prisma.$transaction(async (tx) => {
+        const stale = await tx.computerUpdate.updateMany({
+          where: { id: update.id, status: "interrupted", updatedAt: update.updatedAt },
+          data: { status: "failed" },
+        });
+        if (stale.count !== 1) return;
+        // Before teardown the old computer is still running; later stages may
+        // have destroyed it, so leave those in error for recover/reset instead
+        // of claiming a machine that may not exist is running.
+        const restoredState =
+          update.stage === "preparing" || update.stage === "saving" ? "running" : "error";
+        await tx.computer.updateMany({
+          where: {
+            id: update.computerId,
+            maintenanceId: update.id,
+            state: { in: ["suspending", "booting"] },
+          },
+          data: { maintenanceId: null, state: restoredState },
+        });
+        await tx.computer.updateMany({
+          where: { id: update.computerId, maintenanceId: update.id },
+          data: { maintenanceId: null },
+        });
+      });
+      scheduleComputerSleep(deps.jobs, update.computerId);
     } else {
       await deps.prisma.$transaction(async (tx) => {
         const stale = await tx.computerUpdate.updateMany({
           where: { id: update.id, status: "running", updatedAt: update.updatedAt },
           data: { status: "interrupted" },
         });
-        // A stale heartbeat is not proof that provider calls have stopped. Only
-        // the worker's settled path can release this reservation.
+        // A stale heartbeat is not proof that provider calls have stopped. The
+        // reservation is released above only after a further hour of silence.
         if (stale.count !== 1) return;
       });
     }

@@ -140,6 +140,32 @@ describe("background computer maintenance", () => {
     expect(computer.updateMany).toHaveBeenCalledOnce();
   });
 
+  it("releases a long-interrupted reservation instead of wedging the computer", async () => {
+    const { row, deps, computer } = fixture("interrupted");
+    row.stage = "saving";
+    await reconcileComputerUpdates(deps);
+    expect(row.status).toBe("failed");
+    expect(computer.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: row.computerId,
+        maintenanceId: row.id,
+        state: { in: ["suspending", "booting"] },
+      },
+      data: { maintenanceId: null, state: "running" },
+    });
+    expect(replacement).not.toHaveBeenCalled();
+  });
+
+  it("leaves a long-interrupted teardown in error, not running", async () => {
+    const { row, deps, computer } = fixture("interrupted");
+    row.stage = "recreating";
+    await reconcileComputerUpdates(deps);
+    expect(row.status).toBe("failed");
+    expect(computer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { maintenanceId: null, state: "error" } }),
+    );
+  });
+
   it("rejects a busy computer before publishing an operation", async () => {
     const { row, deps, computer, jobs } = fixture();
     computer.updateMany.mockResolvedValueOnce({ count: 0 });
