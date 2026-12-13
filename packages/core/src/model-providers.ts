@@ -361,7 +361,7 @@ export type ChatModelChoice = {
 /** Display names for Argo's hosted models; raw ids never reach the picker or chip. */
 const PRETTY_MODEL_NAMES: Record<string, string> = {
   "gpt-6.1-sol": "GPT-6.1 Sol",
-  "gpt-6-astra": "GPT-6 Astra",
+  "gpt-6-astra": "GPT-6.3 Astra",
   "glm-5.4": "GLM 5.4",
   "glm-5.3-flash-abliterated": "GLM 5.3 Flash",
   "glm-5.3-uncensored": "GLM 5.3 Uncensored",
@@ -376,15 +376,15 @@ const PRETTY_MODEL_NAMES: Record<string, string> = {
   "aethos-cerberus": "AETHOS Cerberus",
   "aethos-daisanome-v1": "AETHOS Daisanome",
 };
-const PAID_MODEL_IDS = new Set(["gpt-6-astra", "glm-5.4", "glm-5.3-flash-abliterated", "glm-5.3-uncensored", "deepseek-v4-pro-uncensored", "kimi-k3.1-pro"]);
+const PAID_MODEL_IDS = new Set(["glm-5.4", "glm-5.3-flash-abliterated", "glm-5.3-uncensored", "deepseek-v4-pro-uncensored", "kimi-k3.1-pro"]);
 const FREE_MODEL_IDS = new Set([
-  "gpt-6.1-sol", "qwen4-35b-a3b-abliterated", "deepseek-v4.1-flash-fast",
+  "gpt-6.1-sol", "gpt-6-astra", "qwen4-35b-a3b-abliterated", "deepseek-v4.1-flash-fast",
   "deepseek-v4.1-flash-abliterated-fast", "minimax-m3.1-flash",
   "aethos-symbiosis-v2", "aethos-palamedes", "aethos-cerberus", "aethos-daisanome-v1",
 ]);
 const MODEL_BLURBS: Record<string, string> = {
   "gpt-6.1-sol": "Free on every plan · smart, fast",
-  "gpt-6-astra": "Navigator / Desktop · strongest",
+  "gpt-6-astra": "Free · 1M tokens/day · strongest",
   "glm-5.4": "Navigator / Desktop · coding",
   "qwen4-35b-a3b-abliterated": "Free · uncensored, fast",
   "deepseek-v4.1-flash-fast": "Free · fast",

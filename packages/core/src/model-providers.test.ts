@@ -608,9 +608,9 @@ describe("connectionMaxTokensField", () => {
 describe("hosted model names and tiers", () => {
   it("pretty-names hosted ids and tiers paid models", () => {
     expect(prettyModelName("gpt-6.1-sol")).toBe("GPT-6.1 Sol");
-    expect(prettyModelName("openai/gpt-6-astra")).toBe("GPT-6 Astra");
+    expect(prettyModelName("openai/gpt-6-astra")).toBe("GPT-6.3 Astra");
     expect(prettyModelName("some-new-model")).toBe("Some New Model");
-    expect(modelTier("gpt-6-astra")).toBe("paid");
+    expect(modelTier("gpt-6-astra")).toBe("free");
     expect(modelTier("glm-5.4")).toBe("paid");
     expect(modelTier("kimi-k3.1-pro")).toBe("paid");
     expect(modelTier("gpt-6.1-sol")).toBe("free");
@@ -622,7 +622,8 @@ describe("hosted model names and tiers", () => {
     }));
     const sections = groupModelChoices(chatModelChoices(connected, "", "Space default · Qwen"), "");
     expect(sections.map((section) => section.heading)).toEqual([undefined, "Recommended", "Free"]);
-    expect(sections[1]?.data.map((c) => c.title)).toEqual(["GPT-6.1 Sol", "GPT-6 Astra", "GLM 5.4"]);
-    expect(sections[1]?.data.map((c) => c.tier)).toEqual(["free", "paid", "paid"]);
+    expect(sections[1]?.data.map((c) => c.title)).toEqual(["GPT-6.1 Sol", "GPT-6.3 Astra", "GLM 5.4"]);
+    expect(sections[1]?.data.map((c) => c.tier)).toEqual(["free", "free", "paid"]);
+    expect(sections[1]?.data[1]?.detail).toBe("Free · 1M tokens/day · strongest");
   });
 });
