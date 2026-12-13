@@ -3,28 +3,71 @@
 [English](./README.md) | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md)
 
 [![GitHub stars](https://img.shields.io/github/stars/celaris-dev1/argo?labelColor=black&style=for-the-badge&color=2563EB)](https://github.com/celaris-dev1/argo/stargazers)
-[![argoai.top](https://img.shields.io/badge/Try%20Argo-argoai.top-ff7a2f?labelColor=black&style=for-the-badge)](https://argoai.top)
+[![argoai.top](https://img.shields.io/badge/Try%20Argo%20free-argoai.top-ff7a2f?labelColor=black&style=for-the-badge)](https://argoai.top)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?labelColor=black&style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/m9uP9SVwD7)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue?labelColor=black&style=for-the-badge)](./LICENSE)
 
 ![Argo — AI teammates you actually own](./docs/readme-hero.png)
 
-Argo is an open source AI agent for persistent teammates, and a self-hosted AI assistant you
-can run on your own machine. It is available on the web, as an Electron desktop app, and on
-iPhone and Android. Bring your own model
-and computer provider, or run the complete stack locally.
+**Open-source AI teammates with their own computers — hosted free, models included.
+No card. No API key. No subscription to bring.**
 
-It is an open source, self-hosted alternative to Grok Bot, Meta Muse, OpenAI Dots, Instinct,
-OpenClaw, Hermes Agent, and Claude Duet.
+Argo bots are persistent teammates, not one-off chats. Each bot has its own computer
+(browser, terminal, files and graphical desktop), memory, routines and history, and can
+do real work on the web and in your apps — with per-app Allow / Ask / Block approvals and
+receipts showing every action it took. Use the hosted version, self-host the full stack,
+or connect the desktop and mobile apps to your own server. Argo is in beta.
 
-Argo is in beta. The hosted version at [argoai.top](https://argoai.top) is free forever on Scout, with Grok 4.7 and uncensored models included: 10M tokens a day on uncensored models and 25M on the others.
+### Start free in the browser
 
-Run it yourself with Docker:
+**[→ Try Argo free at argoai.top](https://argoai.top)** — Scout is **$0**, no card and no
+API key required:
+
+- **3M uncensored tokens/day** included
+- **GPT-6.1 Sol free**
+- **GPT-6.3 Astra free — 1M tokens/day on Scout**
+- A hosted computer for your bot, included
+
+Need more? **Navigator is $15/mo** and **Desktop is $35/mo**. Prefer the terminal?
+[Argonaut](https://argoai.top/argonaut), Argo's coding agent, includes **5M tokens/day**
+on the free plan — one account covers both.
+
+[Compare Argo](https://argoai.top/compare) ·
+[Security](https://argoai.top/security) ·
+[Changelog](https://argoai.top/changelog) ·
+[Argonaut](https://argoai.top/argonaut)
+
+### Or self-host it (one command)
 
 ```bash
 mkdir -p argo && cd argo && curl -fsSLO https://raw.githubusercontent.com/celaris-dev1/argo/main/infra/compose/install-images.sh && bash install-images.sh
 ```
 
-If Argo is useful to you, a star helps other people find it.
+Docker Engine + the Compose plugin are all you need — no clone, no Node install. Bring
+your own model and computer provider, or run the complete stack locally. Details:
+[self-hosting guide](./docs/self-host.md).
+
+> **⭐ Star Argo if it's useful** — stars are how people evaluating open-source agents
+> find this repo, and how Argo gets into the comparison lists. It genuinely helps.
+
+## How Argo compares
+
+Argo is an open-source, self-hostable alternative to Grok Bot and the Grok Bot clones.
+The difference: Argo's hosted version is free with models included, instead of asking
+you to bring a paid model subscription.
+
+|  | **Argo** | Grok Bot | OpenBot (openbot.run) | MausBot | Rakazo |
+|---|---|---|---|---|---|
+| Free hosted tier, models included | **Yes — Scout, $0, no card** | No | No (local app is free) | No (local app is free) | No |
+| Models | **Included** — 3M uncensored tokens/day, GPT-6.1 Sol free, GPT-6.3 Astra 1M/day on Scout | Included (Grok) | Bring your own subscription | Bring your own subscription | Bring your own subscription |
+| Hosted price to start | **$0** (Navigator $15/mo, Desktop $35/mo) | $30+/mo (bundled subscription) | €20–€100/mo hosted servers | Paid cloud/team plans | $15/mo Standard |
+| Open source / self-host | **Yes — Apache-2.0, Docker** | No | Yes, local-first | Yes, local-first | Public GitHub repo, hosted-first |
+
+*Public pricing/offers as of 13 Dec 2026; competitors change plans often — see
+[argoai.top/compare](https://argoai.top/compare) for the current breakdown. Local-first
+tools like OpenBot and MausBot are a better fit if you want everything on your own
+machine and already pay for a model subscription; Argo is for when you want a hosted
+computer and models included, free.*
 
 ## Demo
 
@@ -309,15 +352,12 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow and test m
 - [Performance testing](./docs/performance.md)
 - [Manage the bots it creates](./docs/fleet-management.md)
 
-## How Argo compares
+## More comparisons
 
-- [Grok Bot](https://argo.example/grok-bot-alternative/)
-- [Muse](https://argo.example/muse-alternative/)
-- [Dots](https://argo.example/dots-alternative/)
-- [Instinct](https://argo.example/instinct-alternative/)
-- [OpenClaw](https://argo.example/openclaw-alternative/)
-- [Hermes Agent](https://argo.example/hermes-alternative/)
-- [All comparisons](https://argo.example/alternatives/)
+- [Argo vs Grok Bot, OpenBot, MausBot and Rakazo](https://argoai.top/compare)
+- [Security](https://argoai.top/security)
+- [Changelog](https://argoai.top/changelog)
+- [Argonaut — Argo's terminal coding agent](https://argoai.top/argonaut)
 
 ## Contributing
 
