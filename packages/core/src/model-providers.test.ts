@@ -13,8 +13,8 @@ import {
   groupModelChoices,
   modelTier,
   pickCatalogModelId,
-  prettyModelName,
   popularModelProvidersFirst,
+  prettyModelName,
   resolveSelectableModelId,
   savedCompatibleModelIds,
   selectedProviderOutsideSearchResults,
@@ -618,11 +618,18 @@ describe("hosted model names and tiers", () => {
   });
   it("groups hosted models Recommended, Free, Paid after the space default", () => {
     const connected = ["glm-5.4", "minimax-m3.1-flash", "gpt-6-astra", "gpt-6.1-sol"].map((id) => ({
-      key: `argo::${id}`, provider: "argo", modelId: id, label: id,
+      key: `argo::${id}`,
+      provider: "argo",
+      modelId: id,
+      label: id,
     }));
     const sections = groupModelChoices(chatModelChoices(connected, "", "Space default · Qwen"), "");
     expect(sections.map((section) => section.heading)).toEqual([undefined, "Recommended", "Free"]);
-    expect(sections[1]?.data.map((c) => c.title)).toEqual(["GPT-6.1 Sol", "GPT-6.3 Astra", "GLM 5.4"]);
+    expect(sections[1]?.data.map((c) => c.title)).toEqual([
+      "GPT-6.1 Sol",
+      "GPT-6.3 Astra",
+      "GLM 5.4",
+    ]);
     expect(sections[1]?.data.map((c) => c.tier)).toEqual(["free", "free", "paid"]);
     expect(sections[1]?.data[1]?.detail).toBe("Free · 1M tokens/day · strongest");
   });

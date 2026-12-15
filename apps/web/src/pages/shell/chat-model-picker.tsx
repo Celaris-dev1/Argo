@@ -52,7 +52,8 @@ export function ChatModelPicker({
         >
           {choices.map((choice) => (
             <NativeSelectOption key={choice.key} value={choice.key}>
-              {choice.label}{choice.tier ? ` · ${choice.tier === "free" ? t`Free` : "Navigator / Desktop"}` : ""}
+              {choice.label}
+              {choice.tier ? ` · ${choice.tier === "free" ? t`Free` : "Navigator / Desktop"}` : ""}
             </NativeSelectOption>
           ))}
         </NativeSelect>

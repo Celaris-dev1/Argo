@@ -119,20 +119,17 @@ describe("operator-declared vision modalities", () => {
   });
 
   it("declares every local model vision-capable with a wildcard", async () => {
-    await withEnv(
-      { ARGO_LOCAL_MODELS: "hosted-a,hosted-b", [LOCAL_VISION_ENV]: "*" },
-      async () => {
-        const { localProvider } = await import("./pi-local-provider.js");
-        const { knownModelImageInput, modelAcceptsImageInput, runtimeModelAcceptsImages } =
-          await import("./model-vision.js");
-        for (const model of localProvider()?.getModels() ?? []) {
-          expect(model.input).toContain("image");
-          expect(knownModelImageInput("local", model.id)).toBe(true);
-          expect(modelAcceptsImageInput("local", model.id)).toBe(true);
-          expect(runtimeModelAcceptsImages("local", model.id)).toBe(true);
-        }
-      },
-    );
+    await withEnv({ ARGO_LOCAL_MODELS: "hosted-a,hosted-b", [LOCAL_VISION_ENV]: "*" }, async () => {
+      const { localProvider } = await import("./pi-local-provider.js");
+      const { knownModelImageInput, modelAcceptsImageInput, runtimeModelAcceptsImages } =
+        await import("./model-vision.js");
+      for (const model of localProvider()?.getModels() ?? []) {
+        expect(model.input).toContain("image");
+        expect(knownModelImageInput("local", model.id)).toBe(true);
+        expect(modelAcceptsImageInput("local", model.id)).toBe(true);
+        expect(runtimeModelAcceptsImages("local", model.id)).toBe(true);
+      }
+    });
   });
 
   it("declares every openai-compatible model vision-capable with a wildcard", async () => {
