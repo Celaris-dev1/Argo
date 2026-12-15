@@ -111,6 +111,34 @@ describe("openai-compatible URL policy", () => {
     }
   });
 
+  it("refuses internal-only hostnames unless private endpoints are allowed", () => {
+    process.env.ARGO_OPENAI_COMPAT_ALLOW_PUBLIC = "1";
+    for (const raw of [
+      "http://api:8080/v1",
+      "http://postgres:5432/v1",
+      "http://worker./v1",
+      "http://ollama.local:11434/v1",
+      "http://models.internal:8000/v1",
+      "http://models.home.arpa:8000/v1",
+    ]) {
+      for (const policy of [undefined, {}, { allowPrivate: false }]) {
+        expect(() => assertAllowedOpenAiCompatibleUrl(raw, policy)).toThrow(
+          PRIVATE_MODEL_ENDPOINT_MESSAGE,
+        );
+      }
+    }
+    // Allowing private endpoints keeps the old classification: internal
+    // names are not trusted as private without the allowlist, so they still
+    // need the public gate open (and a public resolution) to be reached.
+    expect(assertAllowedOpenAiCompatibleUrl("http://ollama:11434/v1", OWNER).href).toBe(
+      "http://ollama:11434/v1",
+    );
+    process.env.ARGO_OPENAI_COMPAT_ALLOW_PUBLIC = "0";
+    expect(() => assertAllowedOpenAiCompatibleUrl("http://ollama:11434/v1", OWNER)).toThrow(
+      /Public model endpoints are disabled/,
+    );
+  });
+
   it("blocks metadata and link-local endpoints even when private endpoints are allowed", () => {
     for (const raw of ["http://169.254.169.254/latest/meta-data/", "http://[fe80::1]/v1"]) {
       expect(() => assertAllowedOpenAiCompatibleUrl(raw, OWNER)).toThrow(

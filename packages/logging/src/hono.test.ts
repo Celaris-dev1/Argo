@@ -70,6 +70,27 @@ describe("hono request logging", () => {
     expect(JSON.stringify(sink.events[0])).not.toContain("secret=1");
   });
 
+  it("logs the RPC procedure instead of the shared /rpc/* route", async () => {
+    const sink = createTestSink();
+    const logger = createLogger({ service: "argo-api", sinks: [sink] });
+    const app = new Hono();
+    app.use("*", requestLogging(logger));
+    app.post("/rpc/*", (c) => c.json({ error: "nope" }, 400));
+    await app.request("/rpc/models/probeOpenAiCompatible", { method: "POST" });
+    await app.request("/rpc/threads/abc-123/get", { method: "POST" });
+    expect(sink.events[0]).toMatchObject({
+      message: "http.request.completed",
+      "http.route": "/rpc/models/probeOpenAiCompatible",
+      "rpc.procedure": "models/probeOpenAiCompatible",
+      "http.status": 400,
+    });
+    expect(sink.events[1]).toMatchObject({
+      "http.route": "/rpc/threads/:id/get",
+      "rpc.procedure": "threads/:id/get",
+    });
+    expect(JSON.stringify(sink.events)).not.toContain("abc-123");
+  });
+
   it("uses info, warn, and error by status class", async () => {
     const sink = createTestSink();
     const logger = createLogger({ service: "argo-api", sinks: [sink] });

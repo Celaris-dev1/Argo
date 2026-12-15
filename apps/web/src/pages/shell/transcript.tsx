@@ -19,7 +19,7 @@ import {
   voiceChatHoldsMessage,
 } from "@argo/core";
 import type { GroupAvatarMember } from "@argo/ui-web";
-import { Button, cn, Spinner } from "@argo/ui-web";
+import { Button, cn, Skeleton, Spinner } from "@argo/ui-web";
 import { i18n } from "@lingui/core";
 import { useLingui } from "@lingui/react/macro";
 import { ArrowDown } from "lucide-react";
@@ -63,6 +63,7 @@ export const Transcript = memo(function Transcript({
   olderCursor,
   unreadAfterSeq,
   loadingOlder,
+  loading,
   answerableAskIds,
   dismissableAskIds,
   running,
@@ -100,6 +101,8 @@ export const Transcript = memo(function Transcript({
   /** The seq read up to when this chat opened; null when nothing was unread. */
   unreadAfterSeq: number | null;
   loadingOlder: boolean;
+  /** Snapshot not landed yet; show a skeleton instead of a blank transcript. */
+  loading?: boolean;
   answerableAskIds: Set<string>;
   dismissableAskIds: Set<string>;
   running: boolean;
@@ -431,6 +434,20 @@ export const Transcript = memo(function Transcript({
             : undefined
         }
       >
+        {loading && shownMessages.length === 0 ? (
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label={t`Loading…`}
+            data-testid="transcript-loading"
+            className="flex flex-col gap-3 pt-4"
+          >
+            <Skeleton className="h-16 w-3/5" />
+            <Skeleton className="h-10 w-2/5 self-end" />
+            <Skeleton className="h-24 w-4/5" />
+            <Skeleton className="h-10 w-1/3 self-end" />
+          </div>
+        ) : null}
         {olderCursor != null ? (
           <Button
             variant="ghost"

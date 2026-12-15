@@ -1,6 +1,7 @@
 import {
   ipVersion,
   isCloudMetadataHost,
+  isInternalHostname,
   isLinkLocalAddress,
   isLoopbackHost,
   isNonPublicAddress,
@@ -25,6 +26,24 @@ export function isPrivateOpenAiCompatibleHostname(hostname: string): boolean {
   return (process.env.ARGO_OPENAI_COMPAT_PRIVATE_HOSTS ?? "")
     .split(",")
     .some((entry) => entry.trim() !== "" && normalizeHost(entry.trim()) === normalized);
+}
+
+/**
+ * Names that can only ever mean a host on this deployment's own network:
+ * single-label names (`api`, `postgres` — container and service names, never
+ * public DNS), `.localhost` / `.local` / `.internal`, and `.home.arpa`.
+ * Unlike `isPrivateOpenAiCompatibleHostname` these are not trusted as
+ * private endpoints when the operator allows private access (that still
+ * takes the allowlist); they are only refused outright when it does not, so
+ * a probe of an internal name fails here instead of after a DNS lookup that
+ * resolves into the private network.
+ */
+function isInternalOnlyHostname(hostname: string): boolean {
+  const normalized = normalizeHost(hostname);
+  if (ipVersion(normalized) !== 0) return false;
+  return (
+    isInternalHostname(normalized) || normalized.endsWith(".home.arpa") || !normalized.includes(".")
+  );
 }
 
 function isBlockedHostname(hostname: string): boolean {
@@ -92,6 +111,9 @@ export function assertAllowedOpenAiCompatibleRequestUrl(
   const hostname = normalizeHost(url.hostname);
   if (isBlockedHostname(hostname)) {
     throw new Error("Base URL targets a blocked metadata or link-local host");
+  }
+  if (opts?.allowPrivate !== true && isInternalOnlyHostname(hostname)) {
+    throw new Error(PRIVATE_MODEL_ENDPOINT_MESSAGE);
   }
   const allowPublic = opts?.allowPublic ?? openAiCompatAllowPublicHosts();
   if (isPrivateOpenAiCompatibleHostname(hostname)) {
