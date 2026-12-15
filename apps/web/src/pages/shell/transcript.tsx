@@ -438,7 +438,7 @@ export const Transcript = memo(function Transcript({
           <div
             role="status"
             aria-busy="true"
-            aria-label={t`Loading conversation…`}
+            aria-label={t`Loading…`}
             data-testid="transcript-loading"
             className="flex flex-col gap-3 pt-4"
           >
