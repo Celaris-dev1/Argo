@@ -78,16 +78,36 @@ export function createAddressCheckedLookup(
   };
 }
 
+const EGRESS_REFUSED_EVENT_WINDOW_MS = 60_000;
+const EGRESS_REFUSED_KEYS_MAX = 10_000;
+const egressRefusedRecordedAt = new Map<string, number>();
+
 /**
  * Record that an outbound-request guard refused a destination, so a probe of private addresses
  * leaves a security event. Returns the error for `throw egressRefused(...)`.
+ *
+ * Events coalesce to one per host and reason per minute: a caller hammering
+ * internal hostnames must not turn every refusal into a database write.
+ * The refusal itself is never coalesced — every call still throws.
  */
-export function egressRefused(hostname: string, error: unknown): Error {
+export function egressRefused(hostname: string, error: unknown, now = Date.now()): Error {
   const refusal = error instanceof Error ? error : new Error(String(error));
-  void recordSecurityEvent({
-    type: "egress.refused",
-    metadata: { host: hostname.slice(0, 253), reason: refusal.message },
-  });
+  const host = hostname.slice(0, 253);
+  const key = `${host.toLowerCase()}|${refusal.message.slice(0, 200)}`;
+  const last = egressRefusedRecordedAt.get(key);
+  if (last === undefined || now - last >= EGRESS_REFUSED_EVENT_WINDOW_MS) {
+    if (egressRefusedRecordedAt.size >= EGRESS_REFUSED_KEYS_MAX) {
+      for (const [recordedKey, at] of egressRefusedRecordedAt) {
+        if (now - at >= EGRESS_REFUSED_EVENT_WINDOW_MS) egressRefusedRecordedAt.delete(recordedKey);
+      }
+      if (egressRefusedRecordedAt.size >= EGRESS_REFUSED_KEYS_MAX) egressRefusedRecordedAt.clear();
+    }
+    egressRefusedRecordedAt.set(key, now);
+    void recordSecurityEvent({
+      type: "egress.refused",
+      metadata: { host, reason: refusal.message },
+    });
+  }
   return refusal;
 }
 

@@ -1,5 +1,6 @@
 import { SecretStoreUnavailableError } from "@argo/adapter-kit";
 import {
+  assertAllowedOpenAiCompatibleUrl,
   listPiCatalog,
   ModelSignInError,
   modelCredentialDto,
@@ -51,6 +52,7 @@ import {
   throwIfAborted,
 } from "../model-credentials.js";
 import { assertCompatibleDefaultChange } from "../model-pins.js";
+import { createModelProbeRateLimiter } from "../model-probe-rate-limit.js";
 import { withSerializableRetry } from "../serializable-retry.js";
 import type { RouterContext } from "./context.js";
 
@@ -66,6 +68,16 @@ export function modelsRoutes(ctx: RouterContext) {
     validateRoleChoices,
     authed,
   } = ctx;
+  // One bucket for both probe procedures: each makes the API resolve and
+  // fetch an endpoint, so hammering either is the same load.
+  const allowModelProbe = createModelProbeRateLimiter();
+  const assertModelProbeAllowed = (userId: string) => {
+    if (!allowModelProbe(userId)) {
+      throw new ORPCError("TOO_MANY_REQUESTS", {
+        message: "Too many model server tests. Wait a minute and try again.",
+      });
+    }
+  };
   return {
     models: {
       list: authed.models.list.handler(async ({ context }) => chatCatalog(context.actor)),
@@ -207,6 +219,19 @@ export function modelsRoutes(ctx: RouterContext) {
       }),
       probeOpenAiCompatible: authed.models.probeOpenAiCompatible.handler(
         async ({ context, input }) => {
+          assertModelProbeAllowed(context.actor.userId);
+          // Refuse internal/private base URLs before the saved-credential
+          // lookups below, so probing internal hostnames costs no database
+          // work. The probe itself re-checks the same policy.
+          try {
+            assertAllowedOpenAiCompatibleUrl(input.baseUrl, {
+              allowPrivate: mayUsePrivateEndpoint(deps),
+            });
+          } catch (error) {
+            throw new ORPCError("BAD_REQUEST", {
+              message: error instanceof Error ? error.message : "Could not list models",
+            });
+          }
           let apiKey = input.apiKey;
           let headers = input.headers;
           if (!apiKey?.trim() || headers === undefined) {
@@ -274,6 +299,7 @@ export function modelsRoutes(ctx: RouterContext) {
         },
       ),
       probeCatalog: authed.models.probeCatalog.handler(async ({ context, input }) => {
+        assertModelProbeAllowed(context.actor.userId);
         try {
           const models = await probeCatalogProviderModels(
             { provider: input.provider, apiKey: input.apiKey },

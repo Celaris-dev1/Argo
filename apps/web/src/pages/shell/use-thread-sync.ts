@@ -38,7 +38,9 @@ import type { useBrowserNotifications } from "./use-browser-notifications";
 import type { ComputerState } from "./use-computer";
 import type { ThreadState } from "./use-thread-state";
 
-const THREAD_SNAPSHOT_TIMEOUT_MS = 2_000;
+// 10s, not 2s: under DB-pool saturation healthy snapshots took 3-6s (Dec 15)
+// and a 2s abort left a blank chat. The loading skeleton covers the wait.
+const THREAD_SNAPSHOT_TIMEOUT_MS = 10_000;
 
 function threadSnapshotSignal(parent: AbortSignal): AbortSignal {
   return anySignal([parent, AbortSignal.timeout(THREAD_SNAPSHOT_TIMEOUT_MS)]);

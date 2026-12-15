@@ -4457,6 +4457,35 @@ describe("OpenAI-compatible model probes", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("refuses an internal hostname probe before any saved-credential lookup", async () => {
+    const { client, fetch, findCredential, findCredentials, findSecret, load } = fixture({
+      mcpAllowPrivateEndpoint: false,
+    });
+    await expect(
+      client.models.probeOpenAiCompatible({ baseUrl: "http://api:8080/v1" }),
+    ).rejects.toThrow(adapters.PRIVATE_MODEL_ENDPOINT_MESSAGE);
+    expect(findCredential).not.toHaveBeenCalled();
+    expect(findCredentials).not.toHaveBeenCalled();
+    expect(findSecret).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits model probes per account across both probe procedures", async () => {
+    const { client } = fixture();
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await expect(
+        client.models.probeOpenAiCompatible({ baseUrl, apiKey: "fake-typed-key", headers: {} }),
+      ).resolves.toEqual({ models: ["test-model"] });
+    }
+    await expect(
+      client.models.probeOpenAiCompatible({ baseUrl, apiKey: "fake-typed-key", headers: {} }),
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    await expect(
+      client.models.probeCatalog({ provider: "openrouter", apiKey: "fake-typed-key" }),
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  });
+
   it("still rejects saved keys on public HTTP endpoints", async () => {
     vi.stubEnv("ARGO_OPENAI_COMPAT_ALLOW_PUBLIC", "1");
     try {
