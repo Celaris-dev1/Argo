@@ -69,6 +69,8 @@ class CardBrowser:
         if expression == "location.origin":
             return urlsplit_origin(self.frame_url) if in_frame else self.top_origin
         if "snapshot()" in expression:
+            if in_frame:
+                return {"url": self.frame_url, "title": "", "elements": [], "tree": ""}
             return {"url": MERCHANT, "title": "", "elements": [], "tree": "Checkout", "frames": True}
         if "findCard(" in expression:
             return self.frame_found if in_frame else self.main_found
@@ -115,6 +117,48 @@ class PayTokenBrowser(CardBrowser):
     def evaluate(self, expression, in_frame):
         if "payTokenAccount()" in expression:
             return self.frame_account if in_frame else self.main_account
+        return super().evaluate(expression, in_frame)
+
+
+class GoogleFrameBrowser(CardBrowser):
+    """A page whose sign-in button lives in a cross-origin frame, like Continue with Google."""
+
+    def __init__(self):
+        super().__init__(frame_url="https://accounts.example.test/gsi/button")
+        self.mouse = []
+
+    def call(self, method, params=None, *, session_id=None, timeout_s=30.0):
+        params = params or {}
+        if method == "Runtime.callFunctionOn":
+            self.sent.append((method, params, session_id))
+            function = params["functionDeclaration"]
+            if "getBoundingClientRect" in function and "return { x:" in function:
+                return {"result": {"value": {"x": 100, "y": 200, "width": 300, "height": 44,
+                                             "borderLeft": 0, "borderTop": 0}}}
+            return {"result": {"value": True}}
+        if method == "DOM.getNodeForLocation":
+            self.sent.append((method, params, session_id))
+            return {"backendNodeId": 7, "frameId": "main"}
+        if method == "DOM.describeNode":
+            return {"node": {"nodeName": "IFRAME"}}
+        if method == "Input.dispatchMouseEvent":
+            self.mouse.append((params["type"], params["x"], params["y"], session_id))
+            return {}
+        return super().call(method, params, session_id=session_id, timeout_s=timeout_s)
+
+    def evaluate(self, expression, in_frame):
+        if "snapshot()" in expression and in_frame:
+            return {"url": self.frame_url, "title": "", "tree": "Continue with Google",
+                    "elements": [{"ref": "e42", "role": "button", "name": "Continue with Google",
+                                  "tag": "div"}]}
+        if "aim(" in expression:
+            return {"x": 150, "y": 22}
+        if "stillAimed(" in expression:
+            return {"x": 0, "y": 0}
+        if "nextFrames()" in expression or "quietFor()" in expression:
+            return 0
+        if "pageXOffset" in expression:
+            return {"x": 0, "y": 0}
         return super().evaluate(expression, in_frame)
 
 
@@ -600,14 +644,35 @@ class PageBrowserTest(unittest.TestCase):
 
     def test_snapshot_points_to_fill_card_only_for_payment_frames_with_card_fields(self):
         for browser, line in ((CardBrowser(), helper.PAYMENT_FRAME_HINT),
-                              (CardBrowser(frame_found=0), "Embedded frames require desktop tools."),
-                              (CardBrowser(frame_url="https://ads.example.test/"),
-                               "Embedded frames require desktop tools.")):
+                              (CardBrowser(frame_found=0), None),
+                              (CardBrowser(frame_url="https://ads.example.test/"), None)):
             with self.subTest(frame=browser.frame_url), patch.object(helper, "wait_for_settle", return_value=True), \
                     patch.object(helper, "ensure_helpers"):
                 result = helper.snapshot(browser.client, "page")
-            self.assertEqual(result["tree"], f"Checkout\n{line}")
+            self.assertEqual(result["tree"], f"Checkout\n{line}" if line else "Checkout")
             self.assertNotIn("frames", result)
+
+    def test_snapshot_lists_frame_controls_with_frame_refs(self):
+        browser = GoogleFrameBrowser()
+        with patch.object(helper, "wait_for_settle", return_value=True), \
+                patch.object(helper, "ensure_helpers"):
+            result = helper.snapshot(browser.client, "page")
+        ref = f"f{helper.frame_key('card-frame')}:e42"
+        self.assertIn(f'[frame https://accounts.example.test]', result["tree"])
+        self.assertIn(f'"Continue with Google" [{ref}]', result["tree"])
+        self.assertEqual([element["ref"] for element in result["elements"]], [ref])
+
+    def test_click_inside_frame_dispatches_at_translated_top_page_spot(self):
+        browser = GoogleFrameBrowser()
+        ref = f"f{helper.frame_key('card-frame')}:e42"
+        with patch.object(helper, "ensure_helpers"), \
+                patch.object(helper, "snapshot", return_value={"ok": True}):
+            result = helper.act(browser.client, "page", [{"kind": "click", "ref": ref}])
+        self.assertEqual(result, {"ok": True, "completed": 1})
+        # Frame at (100, 200) on the page, button centre at (150, 22) in the frame.
+        self.assertEqual(browser.mouse, [("mouseMoved", 250, 222, "page"),
+                                         ("mousePressed", 250, 222, "page"),
+                                         ("mouseReleased", 250, 222, "page")])
 
     def test_snapshot_names_the_merchant_account_of_a_pay_token_checkout(self):
         for browser, account in ((PayTokenBrowser(), "acct_fake123"),

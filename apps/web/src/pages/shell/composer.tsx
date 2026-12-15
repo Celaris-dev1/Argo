@@ -737,7 +737,9 @@ export const Composer = memo(function Composer({
         data-testid="composer-bar"
         data-expanded={expanded}
         className={`grid grid-cols-[auto_minmax(0,1fr)_auto] content-end items-center rounded-[26px] border border-border bg-background pe-2.5 ps-3 transition-colors focus-within:border-input ${
-          expanded ? "gap-x-2 gap-y-2 pb-[9px] pt-3" : "gap-x-3.5 py-[9px] max-sm:gap-x-2 max-sm:gap-y-1 max-sm:pb-[9px] max-sm:pt-2.5"
+          expanded
+            ? "gap-x-2 gap-y-2 pb-[9px] pt-3"
+            : "gap-x-3.5 py-[9px] max-sm:gap-x-2 max-sm:gap-y-1 max-sm:pb-[9px] max-sm:pt-2.5"
         }`}
       >
         <input
@@ -765,7 +767,9 @@ export const Composer = memo(function Composer({
           ref={composerFieldRef}
           data-testid="composer-field"
           className={`flex min-w-0 flex-wrap items-end gap-1.5 ${
-            expanded ? "col-span-3 row-start-1 px-1.5" : "col-start-2 max-sm:col-span-3 max-sm:row-start-1 max-sm:px-1.5"
+            expanded
+              ? "col-span-3 row-start-1 px-1.5"
+              : "col-start-2 max-sm:col-span-3 max-sm:row-start-1 max-sm:px-1.5"
           }`}
         >
           {selectedSkill ? (

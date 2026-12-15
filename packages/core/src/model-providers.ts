@@ -376,11 +376,24 @@ const PRETTY_MODEL_NAMES: Record<string, string> = {
   "aethos-cerberus": "AETHOS Cerberus",
   "aethos-daisanome-v1": "AETHOS Daisanome",
 };
-const PAID_MODEL_IDS = new Set(["glm-5.4", "glm-5.3-flash-abliterated", "glm-5.3-uncensored", "deepseek-v4-pro-uncensored", "kimi-k3.1-pro"]);
+const PAID_MODEL_IDS = new Set([
+  "glm-5.4",
+  "glm-5.3-flash-abliterated",
+  "glm-5.3-uncensored",
+  "deepseek-v4-pro-uncensored",
+  "kimi-k3.1-pro",
+]);
 const FREE_MODEL_IDS = new Set([
-  "gpt-6.1-sol", "gpt-6-astra", "qwen4-35b-a3b-abliterated", "deepseek-v4.1-flash-fast",
-  "deepseek-v4.1-flash-abliterated-fast", "minimax-m3.1-flash",
-  "aethos-symbiosis-v2", "aethos-palamedes", "aethos-cerberus", "aethos-daisanome-v1",
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "qwen4-35b-a3b-abliterated",
+  "deepseek-v4.1-flash-fast",
+  "deepseek-v4.1-flash-abliterated-fast",
+  "minimax-m3.1-flash",
+  "aethos-symbiosis-v2",
+  "aethos-palamedes",
+  "aethos-cerberus",
+  "aethos-daisanome-v1",
 ]);
 const MODEL_BLURBS: Record<string, string> = {
   "gpt-6.1-sol": "Free on every plan · smart, fast",
@@ -395,7 +408,12 @@ const MODEL_BLURBS: Record<string, string> = {
   "aethos-symbiosis-v2": "Free · AETHOS",
   "aethos-palamedes": "Free · AETHOS",
 };
-const RECOMMENDED_MODEL_IDS = ["gpt-6.1-sol", "gpt-6-astra", "glm-5.4", "qwen4-35b-a3b-abliterated"];
+const RECOMMENDED_MODEL_IDS = [
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "glm-5.4",
+  "qwen4-35b-a3b-abliterated",
+];
 
 function bareModelId(modelId: string | undefined): string {
   if (!modelId) return "";
@@ -409,7 +427,9 @@ export function prettyModelName(modelId: string | null | undefined): string {
   const bare = bareModelId(modelId);
   if (PRETTY_MODEL_NAMES[bare]) return PRETTY_MODEL_NAMES[bare];
   if (!bare.includes("-") && !bare.includes("_")) return modelId;
-  return bare.split(/[-_]/).filter(Boolean)
+  return bare
+    .split(/[-_]/)
+    .filter(Boolean)
     .map((part) => (/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
     .join(" ");
 }
@@ -434,15 +454,32 @@ export function groupModelChoices(choices: readonly ChatModelChoice[], query: st
       return index === -1 ? RECOMMENDED_MODEL_IDS.length : index;
     };
     const hosted = filtered.filter((choice) => choice.key && choice.tier);
-    const recommended = hosted.filter((choice) => rank(choice) < RECOMMENDED_MODEL_IDS.length)
+    const recommended = hosted
+      .filter((choice) => rank(choice) < RECOMMENDED_MODEL_IDS.length)
       .sort((a, b) => rank(a) - rank(b));
     const rest = hosted.filter((choice) => !recommended.includes(choice));
     const push = (key: string, heading: string, data: ChatModelChoice[]) => {
-      if (data.length) sections.push({ key, heading, data: data.map((c) => ({ ...c, title: c.title ?? prettyModelName(c.modelId) ?? c.label })) });
+      if (data.length)
+        sections.push({
+          key,
+          heading,
+          data: data.map((c) => ({
+            ...c,
+            title: c.title ?? prettyModelName(c.modelId) ?? c.label,
+          })),
+        });
     };
     push("recommended", "Recommended", recommended);
-    push("free", "Free", rest.filter((c) => c.tier === "free"));
-    push("paid", "Navigator / Desktop", rest.filter((c) => c.tier === "paid"));
+    push(
+      "free",
+      "Free",
+      rest.filter((c) => c.tier === "free"),
+    );
+    push(
+      "paid",
+      "Navigator / Desktop",
+      rest.filter((c) => c.tier === "paid"),
+    );
     const placed = new Set(sections.flatMap((section) => section.data.map((c) => c.key)));
     const defaults = filtered.filter((choice) => !choice.key);
     if (defaults.length) sections.unshift({ key: "ungrouped", data: defaults });
@@ -450,12 +487,20 @@ export function groupModelChoices(choices: readonly ChatModelChoice[], query: st
       if (!choice.key || placed.has(choice.key)) continue;
       const vendor = choice.modelLabel?.match(/^([^:]+): (.+)$/);
       const heading = choice.providerLabel
-        ? vendor?.[1] ? withConnectionName(vendor[1], choice.providerLabel) : choice.providerLabel
+        ? vendor?.[1]
+          ? withConnectionName(vendor[1], choice.providerLabel)
+          : choice.providerLabel
         : undefined;
       const key = heading ? `provider:${heading}` : "ungrouped-rest";
       let section = sections.find((entry) => entry.key === key);
-      if (!section) { section = { key, heading, data: [] }; sections.push(section); }
-      section.data.push({ ...choice, title: choice.title ?? vendor?.[2] ?? choice.modelLabel ?? choice.label });
+      if (!section) {
+        section = { key, heading, data: [] };
+        sections.push(section);
+      }
+      section.data.push({
+        ...choice,
+        title: choice.title ?? vendor?.[2] ?? choice.modelLabel ?? choice.label,
+      });
     }
     return sections;
   }

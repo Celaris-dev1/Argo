@@ -408,14 +408,16 @@ describe("live page helper click aim", () => {
     expect(browser.aim(refOf(browser.snapshot(), "Monthly"))).toEqual({ x: 8, y: 8 });
   });
 
-  it("will not click into a frame, even one inside the element", () => {
+  it("aims through a wrapper into the frame inside it", () => {
     const { browser } = installPageHelper(
       `<div role="button" aria-label="Continue" data-rect="100,200,40,20"><iframe></iframe></div>`,
       (dom) => dom.window.document.querySelector("iframe"),
     );
-    expect(() => browser.aim(refOf(browser.snapshot(), "Continue"))).toThrow(
-      /Settled: That spot is inside a frame/,
-    );
+    expect(browser.aim(refOf(browser.snapshot(), "Continue"))).toEqual({
+      x: 120,
+      y: 210,
+      throughFrame: true,
+    });
   });
 
   it("aims through an open shadow tree and accepts what is inside the element's own shadow", () => {
@@ -429,13 +431,15 @@ describe("live page helper click aim", () => {
     (shadow as unknown as { elementFromPoint: unknown }).elementFromPoint = () =>
       shadow.querySelector("span");
     expect(browser.aim(refOf(browser.snapshot(), "Menu"))).toEqual({ x: 120, y: 210 });
-    // A frame in that shadow tree is found too.
+    // A frame in that shadow tree is aimed through too.
     shadow.innerHTML = "<iframe></iframe>";
     (shadow as unknown as { elementFromPoint: unknown }).elementFromPoint = () =>
       shadow.querySelector("iframe");
-    expect(() => browser.aim(refOf(browser.snapshot(), "Menu"))).toThrow(
-      /Settled: That spot is inside a frame, which the page tools cannot click in\.$/,
-    );
+    expect(browser.aim(refOf(browser.snapshot(), "Menu"))).toEqual({
+      x: 120,
+      y: 210,
+      throughFrame: true,
+    });
   });
 
   it("reports where the page is scrolled to, which the browser's own hit-test needs", () => {

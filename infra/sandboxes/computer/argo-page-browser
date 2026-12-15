@@ -1206,7 +1206,9 @@ EVAL_HELPERS = r"""
       let first;
       for (const [x, y] of spots) {
         const problem = landingProblem(el, x, y);
-        if (problem === FRAME_CLICK) throw settled(problem);
+        // A wrapper over an embedded frame (a "Continue with Google" button, say): the
+        // helper clicks through to the frame at this spot instead of refusing.
+        if (problem === FRAME_CLICK) return { x, y, throughFrame: true };
         if (!problem) return { x, y };
         first ??= problem;
       }
@@ -1396,6 +1398,14 @@ def eval_json(client: CdpClient, session_id: str, expression: str, context_id: i
     return (result.get("result") or {}).get("value")
 
 
+def eval_in(client: CdpClient, session_id: str, expression: str,
+            context_id: int | None = None) -> Any:
+    """eval_json in a frame's world, or the page's own when context_id is None."""
+    if context_id is None:
+        return eval_json(client, session_id, expression)
+    return eval_json(client, session_id, expression, context_id=context_id)
+
+
 def ensure_helpers(client: CdpClient, session_id: str) -> None:
     ensure_world(client, session_id)
     eval_json(client, session_id, EVAL_HELPERS)
@@ -1520,13 +1530,14 @@ def resolve_upload_paths(
     return resolved
 
 
-def upload(client: CdpClient, session_id: str, ref: str, files: list[str]) -> None:
+def upload(client: CdpClient, session_id: str, ref: str, files: list[str],
+           context_id: int | None = None) -> None:
     # Hand the files to the input directly: no native file chooser is opened.
     result = client.call(
         "Runtime.evaluate",
         {
             "expression": f"window.__argoPageBrowser.fileInput({json.dumps(ref)}, {len(files)})",
-            "contextId": client.context_id,
+            "contextId": client.context_id if context_id is None else context_id,
             "returnByValue": False,
         },
         session_id=session_id,
@@ -1654,10 +1665,10 @@ class TypingStopped(RuntimeError):
     """Typing ended before the last key. The message never repeats any of the text."""
 
 
-def focus_holds(client: CdpClient, session_id: str) -> bool | None:
+def focus_holds(client: CdpClient, session_id: str, context_id: int | None = None) -> bool | None:
     """Whether keys still reach the field or its code boxes; None once its document is gone."""
     try:
-        return eval_json(client, session_id, "window.__argoPageBrowser.focusHolds()") is True
+        return eval_in(client, session_id, "window.__argoPageBrowser.focusHolds()", context_id) is True
     except Exception:  # noqa: BLE001
         return None
 
@@ -1669,7 +1680,7 @@ def page_mark(client: CdpClient, session_id: str) -> tuple[dict[str, Any], int]:
 
 
 def type_keys(client: CdpClient, session_id: str, text: str, multiline: bool,
-              mark: tuple[dict[str, Any], int]) -> bool:
+              mark: tuple[dict[str, Any], int], context_id: int | None = None) -> bool:
     """Press each character as a real key into whatever element has focus at that moment.
 
     Before each key, the page must still be the document of mark, with focus in the field or in a
@@ -1691,7 +1702,7 @@ def type_keys(client: CdpClient, session_id: str, text: str, multiline: bool,
     # Enter in a one-line field would submit its form.
     chars = [char for char in text.replace("\r\n", "\n").replace("\r", "\n") if multiline or char != "\n"]
     for index, char in enumerate(chars):
-        holds = focus_holds(client, session_id)
+        holds = focus_holds(client, session_id, context_id)
         if moved_on(holds):
             raise TypingStopped(f"The page changed while typing, after {index} of {len(chars)} characters, "
                                 "so the rest was not typed. Take a fresh snapshot before continuing.")
@@ -1703,7 +1714,7 @@ def type_keys(client: CdpClient, session_id: str, text: str, multiline: bool,
             client.call("Input.insertText", {"text": char}, session_id=session_id)
         else:
             press_key(client, session_id, event)
-    return moved_on(focus_holds(client, session_id))
+    return moved_on(focus_holds(client, session_id, context_id))
 
 
 def wait_for_new_document(client: CdpClient, session_id: str, loader_id: Any) -> None:
@@ -1719,11 +1730,13 @@ def wait_for_new_document(client: CdpClient, session_id: str, loader_id: Any) ->
         time.sleep(0.05)
 
 
-def typed_in_full(client: CdpClient, session_id: str, ref: str, text: str) -> bool:
+def typed_in_full(client: CdpClient, session_id: str, ref: str, text: str,
+                  context_id: int | None = None) -> bool:
     """A widget may refuse keys. A page that submitted or navigated on the last key counts as done."""
     try:
-        return eval_json(client, session_id,
-                         f"window.__argoPageBrowser.typed({json.dumps(ref)}, {json.dumps(text)})") is not False
+        return eval_in(client, session_id,
+                       f"window.__argoPageBrowser.typed({json.dumps(ref)}, {json.dumps(text)})",
+                       context_id) is not False
     except Exception:  # noqa: BLE001
         return True
 
@@ -1734,24 +1747,9 @@ def payment_frames(client: CdpClient, session_id: str) -> list[tuple[str, str, i
     Only frames whose owner element is in the page's own documents count, so a provider frame
     inside an ad or other third-party frame on the checkout never receives the card.
     """
-    client.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True,
-                                         "filter": [{"type": "iframe"}]}, session_id=session_id)
-    frames = []
-    for frame_session in client.frame_sessions(session_id)[:32]:
-        try:
-            frame = client.call("Page.getFrameTree", session_id=frame_session)["frameTree"]["frame"]
-            if not payment_frame_origin(frame.get("url")):
-                continue
-            owner = client.call("DOM.getFrameOwner", {"frameId": frame["id"]}, session_id=session_id)
-            if not frame_owner_visible(client, session_id, owner["backendNodeId"]):
-                continue
-            client.call("Page.enable", session_id=frame_session)
-            world = world_in(client, frame_session, frame["id"])
-            eval_json(client, frame_session, EVAL_HELPERS, context_id=world)
-            frames.append((frame_session, frame["id"], world))
-        except Exception:  # noqa: BLE001
-            continue
-    return frames
+    return [(frame["session"], frame["frame_id"], frame["world"])
+            for frame in child_frames(client, session_id)
+            if frame["parent_session"] == session_id and payment_frame_origin(frame["url"])]
 
 
 FRAME_OWNER_VISIBLE = """function () {
@@ -1764,14 +1762,133 @@ FRAME_OWNER_VISIBLE = """function () {
 }"""
 
 
-def frame_owner_visible(client: CdpClient, session_id: str, backend_node_id: int) -> bool:
+def frame_owner_call(client: CdpClient, session_id: str, backend_node_id: int,
+                     function: str, context_id: int | None = None) -> Any:
     # Resolved in the helper's isolated world, so the page cannot fake the answer; an owner outside it fails.
     node = client.call("DOM.resolveNode", {"backendNodeId": backend_node_id,
-                                           "executionContextId": client.context_id}, session_id=session_id)
+                                           "executionContextId": client.context_id if context_id is None else context_id},
+                       session_id=session_id)
     result = client.call("Runtime.callFunctionOn", {"objectId": node["object"]["objectId"],
-                                                    "functionDeclaration": FRAME_OWNER_VISIBLE,
+                                                    "functionDeclaration": function,
                                                     "returnByValue": True}, session_id=session_id)
-    return result.get("result", {}).get("value") is True
+    if result.get("exceptionDetails"):
+        raise RuntimeError("frame owner call failed")
+    return result.get("result", {}).get("value")
+
+
+def frame_owner_visible(client: CdpClient, session_id: str, backend_node_id: int,
+                        context_id: int | None = None) -> bool:
+    return frame_owner_call(client, session_id, backend_node_id, FRAME_OWNER_VISIBLE, context_id) is True
+
+
+FRAME_OWNER_RECT = """function () {
+  const box = this.getBoundingClientRect();
+  return { x: box.x, y: box.y, width: box.width, height: box.height,
+           borderLeft: this.clientLeft || 0, borderTop: this.clientTop || 0 };
+}"""
+
+
+def frame_key(frame_id: str) -> str:
+    """Stable short name for a frame in refs, across helper processes on the same page."""
+    return hashlib.sha1(frame_id.encode("utf-8")).hexdigest()[:8]
+
+
+def child_frames(client: CdpClient, session_id: str,
+                 include_hidden: bool = False) -> list[dict[str, Any]]:
+    """Visible embedded frames the page shows, cross-origin (own CDP session) and same-origin.
+
+    Each entry: session/world to evaluate in, frame id, parent session/world and the owner
+    element's backend node in the parent, so a click inside can be aimed from the top page.
+    A frame inside another frame is included with that frame as its parent; payment callers
+    filter to direct children of the page. Bounded, and a frame that fails is skipped.
+    """
+    try:
+        client.call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": False,
+                                             "flatten": True, "filter": [{"type": "iframe"}]},
+                    session_id=session_id)
+    except Exception:  # noqa: BLE001 - same-origin frames below still work
+        pass
+    main_world = client.context_id
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    # (session, world) pairs to walk: the page, then each frame found, for nested frames.
+    queue: list[tuple[str, int | None, str | None]] = [(session_id, main_world, None)]
+    while queue and len(found) < 16:
+        parent_session, parent_world, parent_key = queue.pop(0)
+        candidates: list[tuple[str, str, str]] = []  # (session, frame id, url)
+        try:
+            tree = client.call("Page.getFrameTree", session_id=parent_session)["frameTree"]
+            # Direct children only: nested frames are reached by walking their parent frame,
+            # so the owner element is looked up in the document that actually holds it.
+            for child in tree.get("childFrames") or []:
+                frame = child.get("frame") or {}
+                if frame.get("id"):
+                    candidates.append((parent_session, frame["id"], str(frame.get("url") or "")))
+        except Exception:  # noqa: BLE001
+            pass
+        for frame_session in client.frame_sessions(parent_session)[:32]:
+            try:
+                frame = client.call("Page.getFrameTree", session_id=frame_session)["frameTree"]["frame"]
+                candidates.append((frame_session, frame["id"], str(frame.get("url") or "")))
+            except Exception:  # noqa: BLE001
+                continue
+        for frame_session, frame_id, url in candidates:
+            if frame_id in seen or len(found) >= 16:
+                continue
+            seen.add(frame_id)
+            if url.startswith(("about:", "chrome:", "devtools:")):
+                continue
+            try:
+                owner = client.call("DOM.getFrameOwner", {"frameId": frame_id},
+                                    session_id=parent_session)["backendNodeId"]
+                if not include_hidden and not frame_owner_visible(
+                        client, parent_session, owner, parent_world):
+                    continue
+                if frame_session != parent_session:
+                    client.call("Page.enable", session_id=frame_session)
+                    try:
+                        client.call("Target.setAutoAttach",
+                                    {"autoAttach": True, "waitForDebuggerOnStart": False,
+                                     "flatten": True, "filter": [{"type": "iframe"}]},
+                                    session_id=frame_session)
+                    except Exception:  # noqa: BLE001
+                        pass
+                world = world_in(client, frame_session, frame_id)
+                eval_json(client, frame_session, EVAL_HELPERS, context_id=world)
+            except Exception:  # noqa: BLE001
+                continue
+            entry = {"session": frame_session, "frame_id": frame_id, "world": world,
+                     "parent_session": parent_session, "parent_world": parent_world,
+                     "parent_key": parent_key,
+                     "owner": owner, "url": url, "key": frame_key(frame_id)}
+            found.append(entry)
+            queue.append((frame_session, world, entry["key"]))
+    return found
+
+
+def frame_size(client: CdpClient, frame: dict[str, Any]) -> tuple[float, float]:
+    rect = frame_owner_call(client, frame["parent_session"], frame["owner"],
+                            FRAME_OWNER_RECT, frame["parent_world"])
+    if not isinstance(rect, dict):
+        return 0.0, 0.0
+    return float(rect.get("width") or 0), float(rect.get("height") or 0)
+
+
+def frame_offset(client: CdpClient, frames: list[dict[str, Any]],
+                 frame: dict[str, Any]) -> tuple[float, float]:
+    """Where the frame's viewport sits in the top page's viewport, through any parent frames."""
+    by_key = {entry["key"]: entry for entry in frames}
+    x = y = 0.0
+    current: dict[str, Any] | None = frame
+    while current is not None:
+        rect = frame_owner_call(client, current["parent_session"], current["owner"],
+                                FRAME_OWNER_RECT, current["parent_world"])
+        if not isinstance(rect, dict):
+            raise Settled("The embedded frame moved. Take a fresh snapshot.")
+        x += float(rect["x"]) + float(rect.get("borderLeft") or 0)
+        y += float(rect["y"]) + float(rect.get("borderTop") or 0)
+        current = by_key.get(current.get("parent_key") or "")
+    return x, y
 
 
 def frame_eval(client: CdpClient, frames: list[tuple[str, str, int]], expression: str) -> list[Any]:
@@ -1800,14 +1917,48 @@ def snapshot(client: CdpClient, session_id: str, settle: float | None = None) ->
     account = eval_json(client, session_id, "window.__argoPageBrowser.payTokenAccount()")
     if data.pop("frames", False):
         try:
-            frames = payment_frames(client, session_id)
+            embedded = child_frames(client, session_id)
         except Exception:  # noqa: BLE001
-            frames = []
+            embedded = []
+        frames = [(frame["session"], frame["frame_id"], frame["world"]) for frame in embedded
+                  if frame["parent_session"] == session_id and payment_frame_origin(frame["url"])]
         card_shown = any(frame_eval(client, frames, "window.__argoPageBrowser.hasCardField()"))
-        tree += "\n" + (PAYMENT_FRAME_HINT if card_shown else "Embedded frames require desktop tools.")
+        if card_shown:
+            tree += "\n" + PAYMENT_FRAME_HINT
         accounts = [found for found in frame_eval(client, pay_token_frames(client, frames),
                                                   "window.__argoPageBrowser.payTokenAccount()") if found]
         account = account or (accounts[0] if len(accounts) == 1 else None)
+        # Controls inside embedded frames (a "Continue with Google" button, say) are listed
+        # with frame-prefixed refs the bot can click/fill like any other ref.
+        elements = data.get("elements") if isinstance(data.get("elements"), list) else []
+        listed = 0
+        for frame in embedded:
+            if listed >= 60:
+                break
+            try:
+                inner = eval_json(client, frame["session"],
+                                  "window.__argoPageBrowser.snapshot()", context_id=frame["world"])
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(inner, dict):
+                continue
+            origin = urlsplit(str(inner.get("url") or frame["url"]))
+            label = f"{origin.scheme}://{origin.netloc}" if origin.netloc else "embedded frame"
+            lines = []
+            for element in (inner.get("elements") or [])[:40]:
+                if listed >= 60 or not isinstance(element, dict) or not element.get("ref"):
+                    break
+                element = {**element, "ref": f"f{frame['key']}:{element['ref']}"}
+                elements.append(element)
+                listed += 1
+                value = f" value={json.dumps(element['value'])}" if element.get("value") else ""
+                href = f" -> {element['href']}" if element.get("href") else ""
+                lines.append(f"- {element.get('role', 'button')} "
+                             f"{json.dumps(str(element.get('name', ''))[:100])} [{element['ref']}]{href}{value}")
+            text = str(inner.get("tree") or "").split("\n- ")[0][:1000].strip()
+            if lines or text:
+                tree += f"\n[frame {label}]\n{text}" + ("\n" + "\n".join(lines) if lines else "")
+        data["elements"] = elements
     if isinstance(account, str):
         tree += "\n" + pay_token_hint(account)
     data["tree"] = tree
@@ -1958,7 +2109,8 @@ def draw_frames(client: CdpClient, session_id: str) -> None:
         pass
 
 
-def check_frame(client: CdpClient, session_id: str, x: float, y: float) -> None:
+def check_frame(client: CdpClient, session_id: str, x: float, y: float,
+                allow_frame_id: str | None = None, allow_owner: int | None = None) -> None:
     """Refuse a press that would land in another document, which the page script cannot see into
     (a frame in a closed shadow tree, for one). The browser itself says which frame owns the spot,
     given as a spot on the page (the window's spot plus the scroll), not in the window.
@@ -1970,8 +2122,15 @@ def check_frame(client: CdpClient, session_id: str, x: float, y: float) -> None:
     """
     for attempt in range(2):
         try:
-            hit = client.call("DOM.getNodeForLocation", {"x": x, "y": y, "includeUserAgentShadowDOM": True},
+            hit = client.call("DOM.getNodeForLocation",
+                              {"x": round(x), "y": round(y), "includeUserAgentShadowDOM": True},
                               session_id=session_id)
+            # A click aimed inside a known frame may land on that frame (or its owner
+            # element, where the hit-test stops for a cross-origin frame). The node inside
+            # belongs to the frame's session, so it is not described from here.
+            if allow_frame_id and (hit.get("frameId") == allow_frame_id
+                                   or hit.get("backendNodeId") == allow_owner):
+                return
             main = client.call("Page.getFrameTree", session_id=session_id)["frameTree"]["frame"]["id"]
             node = client.call("DOM.describeNode", {"backendNodeId": hit["backendNodeId"]},
                                session_id=session_id)["node"]
@@ -1987,17 +2146,31 @@ def check_frame(client: CdpClient, session_id: str, x: float, y: float) -> None:
         raise Settled(FRAME_CLICK)
 
 
-def click_at(client: CdpClient, session_id: str, ref: str, x: float, y: float) -> None:
+def click_at(client: CdpClient, session_id: str, ref: str, x: float, y: float,
+             frame: dict[str, Any] | None = None, local: tuple[float, float] | None = None) -> None:
     """A real mouse click, as a person's: pointer enters, button goes down, button comes up.
 
     A page can answer the pointer by changing what is under it, so the spot is checked again between.
+    For a click inside an embedded frame, x/y are top-page spots, local is the spot in the
+    frame's own viewport, and the still-aimed check runs in the frame.
     """
     base = {"x": x, "y": y, "pointerType": "mouse"}
     draw_frames(client, session_id)
     client.call("Input.dispatchMouseEvent", {**base, "type": "mouseMoved"}, session_id=session_id)
-    scrolled = eval_json(client, session_id, f"window.__argoPageBrowser.stillAimed({json.dumps(ref)}, {x}, {y})")
-    scrolled = scrolled if isinstance(scrolled, dict) else {}
-    check_frame(client, session_id, x + scrolled.get("x", 0), y + scrolled.get("y", 0))
+    if frame is not None and local is not None:
+        if ref:
+            eval_json(client, frame["session"],
+                      f"window.__argoPageBrowser.stillAimed({json.dumps(ref)}, {local[0]}, {local[1]})",
+                      context_id=frame["world"])
+        scrolled = eval_json(client, session_id,
+                             "({x: window.pageXOffset, y: window.pageYOffset})")
+        scrolled = scrolled if isinstance(scrolled, dict) else {}
+        check_frame(client, session_id, x + scrolled.get("x", 0), y + scrolled.get("y", 0),
+                    allow_frame_id=frame["frame_id"], allow_owner=frame["owner"])
+    else:
+        scrolled = eval_json(client, session_id, f"window.__argoPageBrowser.stillAimed({json.dumps(ref)}, {x}, {y})")
+        scrolled = scrolled if isinstance(scrolled, dict) else {}
+        check_frame(client, session_id, x + scrolled.get("x", 0), y + scrolled.get("y", 0))
     client.call("Input.dispatchMouseEvent", {**base, "type": "mousePressed", "button": "left", "buttons": 1,
                                              "clickCount": 1}, session_id=session_id)
     client.call("Input.dispatchMouseEvent", {**base, "type": "mouseReleased", "button": "left",
@@ -2075,29 +2248,46 @@ def act(client: CdpClient, session_id: str, actions: list[dict[str, Any]]) -> di
                 completed += 1
                 uncertain = False
                 continue
+            # A frame-prefixed ref (f<key>:e123) lives in an embedded frame: route the step
+            # to that frame's session/world. The prefix is stripped for the frame's own refMap.
+            frame = None
+            frames: list[dict[str, Any]] = []
+            target_session, target_world = session_id, None
+            match = re.fullmatch(r"f([0-9a-f]{8}):(.+)", ref)
+            if match:
+                frames = child_frames(client, session_id)
+                frame = next((entry for entry in frames if entry["key"] == match.group(1)), None)
+                if frame is None:
+                    raise Settled("Stale element ref: the embedded frame is gone. "
+                                  "Use a ref from the page below.")
+                ref = match.group(2)
+                target_session, target_world = frame["session"], frame["world"]
             # Preflight catches stale, hidden and disabled elements before a mutation is dispatched.
-            eval_json(client, session_id, f"Boolean(window.__argoPageBrowser.resolve({json.dumps(ref)}))")
+            eval_in(client, target_session,
+                    f"Boolean(window.__argoPageBrowser.resolve({json.dumps(ref)}))", target_world)
             if kind == "upload":
                 uncertain = True
-                upload(client, session_id, ref, step["files"])
+                upload(client, target_session, ref, step["files"], context_id=target_world)
                 completed += 1
                 uncertain = False
                 continue
             if kind == "type":
                 uncertain = True
-                mark = page_mark(client, session_id)
+                mark = page_mark(client, target_session)
                 # One character goes into the ref'd box alone; longer text replaces the whole code.
                 whole = json.dumps(len(step["text"]) > 1)
-                focus = eval_json(client, session_id,
-                                  f"window.__argoPageBrowser.focusForKeys({json.dumps(ref)}, {whole})")
+                focus = eval_in(client, target_session,
+                                f"window.__argoPageBrowser.focusForKeys({json.dumps(ref)}, {whole})",
+                                target_world)
                 if isinstance(focus, dict) and focus.get("select"):
                     kind = "fill"
                 else:
                     if not isinstance(focus, dict) or not focus.get("focused"):
                         raise RuntimeError("The field did not take keyboard focus. Click it, then type again.")
                     try:
-                        page_changed = type_keys(client, session_id, step["text"],
-                                                 multiline=bool(focus.get("multiline")), mark=mark)
+                        page_changed = type_keys(client, target_session, step["text"],
+                                                 multiline=bool(focus.get("multiline")), mark=mark,
+                                                 context_id=target_world)
                     except TypingStopped as stopped:
                         try:
                             snap = snapshot(client, session_id)
@@ -2107,7 +2297,8 @@ def act(client: CdpClient, session_id: str, actions: list[dict[str, Any]]) -> di
                                 "error": str(stopped)}
                     completed += 1
                     uncertain = False
-                    if not page_changed and not typed_in_full(client, session_id, ref, step["text"]):
+                    if not page_changed and not typed_in_full(client, target_session, ref, step["text"],
+                                                              context_id=target_world):
                         return {"uncertain": False, **snapshot(client, session_id), "ok": False, "completed": completed,
                                 "error": "The page did not keep every character typed. "
                                          "Check the field in this snapshot before trying again."}
@@ -2115,11 +2306,46 @@ def act(client: CdpClient, session_id: str, actions: list[dict[str, Any]]) -> di
             if kind == "click":
                 uncertain = True
                 if getattr(client, "layoutless", False):
-                    eval_json(client, session_id, f"window.__argoPageBrowser.press({json.dumps(ref)})")
+                    eval_in(client, target_session,
+                            f"window.__argoPageBrowser.press({json.dumps(ref)})", target_world)
+                elif frame is not None:
+                    # Bring the frame itself into view, aim inside it, then click the
+                    # translated spot on the top page with real mouse input.
+                    try:
+                        frame_owner_call(client, frame["parent_session"], frame["owner"],
+                                         "function () { this.scrollIntoView({block: 'center', "
+                                         "inline: 'center', behavior: 'instant'}); return true; }",
+                                         frame["parent_world"])
+                    except Exception:  # noqa: BLE001 - aim below still reports honestly
+                        pass
+                    aim = eval_in(client, target_session,
+                                  f"window.__argoPageBrowser.aim({json.dumps(ref)})", target_world)
+                    if isinstance(aim, dict) and aim.get("x") is not None:
+                        offset_x, offset_y = frame_offset(client, frames, frame)
+                        click_at(client, session_id, ref, aim["x"] + offset_x, aim["y"] + offset_y,
+                                 frame=frame, local=(aim["x"], aim["y"]))
                 else:
                     aim = eval_json(client, session_id, f"window.__argoPageBrowser.aim({json.dumps(ref)})")
                     if isinstance(aim, dict) and aim.get("x") is not None:
-                        click_at(client, session_id, ref, aim["x"], aim["y"])
+                        if aim.get("throughFrame"):
+                            # The element wraps an embedded frame: click the frame at the
+                            # same spot (its owner may be transparent, as Google's is).
+                            embedded = child_frames(client, session_id, include_hidden=True)
+                            target = None
+                            for entry in embedded:
+                                offset_x, offset_y = frame_offset(client, embedded, entry)
+                                width, height = frame_size(client, entry)
+                                if (offset_x <= aim["x"] <= offset_x + width
+                                        and offset_y <= aim["y"] <= offset_y + height):
+                                    target = (entry, offset_x, offset_y)
+                                    break
+                            if target is None:
+                                raise Settled(FRAME_CLICK)
+                            entry, offset_x, offset_y = target
+                            click_at(client, session_id, "", aim["x"], aim["y"], frame=entry,
+                                     local=(aim["x"] - offset_x, aim["y"] - offset_y))
+                        else:
+                            click_at(client, session_id, ref, aim["x"], aim["y"])
                 completed += 1
                 uncertain = False
                 continue
@@ -2127,11 +2353,12 @@ def act(client: CdpClient, session_id: str, actions: list[dict[str, Any]]) -> di
             if step.get("origin"):
                 arguments += ", " + json.dumps(step["origin"]) + ", " + json.dumps(step.get("field"))
             uncertain = True
-            data = eval_json(client, session_id, f"window.__argoPageBrowser.fill({arguments})")
+            data = eval_in(client, target_session, f"window.__argoPageBrowser.fill({arguments})",
+                           target_world)
             if not isinstance(data, dict):
                 raise RuntimeError("Action response unavailable")
             if data.get("insertText"):
-                client.call("Input.insertText", {"text": step["text"]}, session_id=session_id)
+                client.call("Input.insertText", {"text": step["text"]}, session_id=target_session)
             completed += 1
             uncertain = False
         ended = time.monotonic()
