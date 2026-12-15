@@ -28,7 +28,11 @@ import { activeCodingAgent } from "./coding-agent-activity.js";
 import { expireComputerControl, hasActiveComputerControl } from "./computer-control.js";
 import { screenLeaseIdForRun, toComputerRef } from "./computer-lifecycle.js";
 import { checkpointComputerWorkspace } from "./computer-workspace.js";
-import { HomeSaveConflictError, ObjectAgentHomeStore } from "./home-object-store.js";
+import {
+  CachedHomeStaleError,
+  HomeSaveConflictError,
+  ObjectAgentHomeStore,
+} from "./home-object-store.js";
 import { sandboxAllowanceUsedUp } from "./sandbox-allowance.js";
 import { isSandboxDamagedError, isSandboxGoneError } from "./sandbox-errors.js";
 import type { ShardConfig } from "./shard.js";
@@ -41,6 +45,8 @@ import {
 } from "./shard.js";
 
 export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
+/** Recheck delay after a checkpoint refuses a stale cached home. */
+export const STALE_CACHE_RECHECK_MS = 30 * 60 * 1000;
 /**
  * Default uptime cap for providers that bill while running. Background work and viewers
  * do not extend it; executing runs, active user control leases, and a working coding agent
@@ -631,7 +637,18 @@ export async function sleepComputerIfIdle(
         where: suspensionClaim,
         data: { state: "running" },
       });
-      scheduleComputerSleep(deps.jobs, computerId, undefined, rateLimitEnds(error), rebalanceTo);
+      // A stale cached home cannot checkpoint until it is hydrated or repaired,
+      // so recheck on a long backoff without the rebalance fast lane instead of
+      // failing the same save every idle window. Deferring (below) also keeps
+      // this job from detaching a duplicate that retries on its own.
+      const staleCache = error instanceof CachedHomeStaleError;
+      scheduleComputerSleep(
+        deps.jobs,
+        computerId,
+        undefined,
+        staleCache ? new Date(Date.now() + STALE_CACHE_RECHECK_MS) : rateLimitEnds(error),
+        staleCache ? undefined : rebalanceTo,
+      );
       if (deferSleep(error, computer)) {
         if (error instanceof WorkspaceTooLargeError)
           await announceUnsavedHome(deps, computer, error);
@@ -1025,7 +1042,9 @@ export function sleepDeferReason(error: unknown): string | undefined {
             : "too_many_files"
           : error instanceof HomeSaveConflictError
             ? "saved_elsewhere"
-            : undefined;
+            : error instanceof CachedHomeStaleError
+              ? "stale_cache"
+              : undefined;
 }
 
 /**
@@ -1162,9 +1181,19 @@ export function createIdleComputerSweeper(
           }),
         ),
       ...rebalanceOrder.map((computerId, index) =>
-        deps.jobs.enqueue(
-          computerSleepJob(computerId, new Date(now + index * 15_000), rebalance.get(computerId)),
-        ),
+        deps.jobs.enqueue({
+          ...computerSleepJob(
+            computerId,
+            new Date(now + index * 15_000),
+            rebalance.get(computerId),
+          ),
+          // A pending sleep check (including a stale-cache backoff) already
+          // covers this computer; replacing it every sweep resets its run
+          // time and attempts and can detach a duplicate job. An exhausted
+          // or long-locked job is still replaced.
+          keepExisting: true,
+          replaceLockedBefore: abandonedBefore,
+        }),
       ),
     ]);
   };

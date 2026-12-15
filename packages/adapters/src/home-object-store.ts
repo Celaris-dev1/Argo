@@ -68,6 +68,17 @@ export interface AgentHomeRecords {
   ownerId?(homeKey: string): Promise<string | undefined>;
 }
 
+/** The cached home is missing or older than the stored revision, so saving it
+ * would roll the home back. Retrying the save cannot fix this; only a fresh
+ * hydration (next boot/read) or repair can, so callers defer instead of
+ * spending job retries on the same refusal. */
+export class CachedHomeStaleError extends Error {
+  constructor() {
+    super("The cached home is older than its stored revision");
+    this.name = "CachedHomeStaleError";
+  }
+}
+
 export class HomeSaveConflictError extends Error {
   constructor() {
     super("Agent home was saved elsewhere at the same time");
@@ -208,7 +219,7 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
       const { stored, local } = await this.loadCacheRevision(botId);
       const base = stored?.revision ?? null;
       if (base && (local !== base || !(await this.hasCache(botId))))
-        throw new Error("The cached home is older than its stored revision");
+        throw new CachedHomeStaleError();
       return (await this.upload(botId, { base })).revision;
     });
   }

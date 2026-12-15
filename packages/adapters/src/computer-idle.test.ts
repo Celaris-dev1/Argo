@@ -34,7 +34,7 @@ import {
   touchRunningComputer,
 } from "./computer-idle.js";
 import { e2bCreateOptions } from "./e2b-sandbox.js";
-import { HomeSaveConflictError } from "./home-object-store.js";
+import { CachedHomeStaleError, HomeSaveConflictError } from "./home-object-store.js";
 
 describe("sandbox idle", () => {
   beforeEach(() => {
@@ -742,6 +742,25 @@ describe("sandbox idle", () => {
     await sleepComputerIfIdle(harness.deps, harness.computer.id);
     expect(harness.jobs.enqueue).toHaveBeenLastCalledWith(
       expect.objectContaining({ availableAt: new Date(now + 30_000) }),
+    );
+  });
+
+  it("defers sleep on a stale cached home with a long recheck instead of failing", async () => {
+    const harness = idleHarness({ exportError: new CachedHomeStaleError() });
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now);
+
+    await expect(
+      sleepComputerIfIdle(harness.deps, harness.computer.id, { rebalanceTo: "k" }),
+    ).resolves.toBeUndefined();
+    expect(harness.computer.state).toBe("running");
+    expect(harness.sandbox.stop).not.toHaveBeenCalled();
+    expect(harness.jobs.enqueue).toHaveBeenCalledOnce();
+    expect(harness.jobs.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: { computerId: harness.computer.id },
+        availableAt: new Date(now + 30 * 60 * 1000),
+      }),
     );
   });
 
