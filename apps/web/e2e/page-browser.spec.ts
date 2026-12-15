@@ -698,6 +698,7 @@ test("live page helper types a purchase's card into a payment provider's frame o
       "Card fields are in a payment frame: use fill_card without ref.",
     );
     expect(snapshot.tree).not.toContain("Embedded frames require desktop tools.");
+    expect(snapshot.tree).toContain("[frame https://js.stripe.com]");
 
     const number = "4242424242424242";
     const filled = [
@@ -732,7 +733,9 @@ test("live page helper types a purchase's card into a payment provider's frame o
     await expect(card.locator("#number")).toHaveValue("");
     await page.goto(`${merchant}/ads`);
     await expect(card.locator("#number")).toBeVisible();
-    expect((await command("snapshot")).tree).toContain("Embedded frames require desktop tools.");
+    const adsSnapshot = await command("snapshot");
+    expect(adsSnapshot.tree).not.toContain("Card fields are in a payment frame");
+    expect(adsSnapshot.tree).toContain("[frame https://ads.example.test]");
     expect(await fill("number", number)).toMatchObject({
       ok: false,
       completed: 0,
