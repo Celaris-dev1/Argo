@@ -137,6 +137,12 @@ export function authRateLimitOptions(nodeEnv = process.env.NODE_ENV) {
       "/passkey/verify-registration": rule,
       // Sign-in pages request a challenge on load for passkey autofill.
       "/passkey/generate-authenticate-options": { window: 60, max: 30 },
+      // Read-only session/health checks run on every app load. Database-backed
+      // rate limiting would add a read and a write before either can answer,
+      // and neither guesses credentials: get-session only reads the row a
+      // valid signed cookie names. Credential routes above keep their caps.
+      "/ok": false as const,
+      "/get-session": false as const,
     },
   };
 }

@@ -48,10 +48,25 @@ export const BILLING_RETURN_PATH = "/api/v1/billing/return";
 export type BillingClient = "mobile" | undefined;
 
 /** Product-side billing: access rules, checkout, and pull-based sync from the provider. */
+/** The two status fields model routing reads, without the full status report. */
+export interface BillingFunding {
+  funding: "byok" | "credits" | null;
+  creditPurchasesEnabled?: boolean;
+}
+
 export interface BillingService {
   readonly modelCreditsEnabled: boolean;
   readonly referralsEnabled: boolean;
   status(actor: Actor): Promise<BillingStatus>;
+  /**
+   * Funding alone, for the bootstrap/send hot path. Unlike status() this does
+   * not expire credit lots, price computer time, or load referrals, and it
+   * never writes: a missing credit account reads as unfunded, exactly as the
+   * zero balance status() would create and report. A balance whose lots have
+   * expired but not yet been reconciled can still read as credits here;
+   * status() and the spend path expire lots before money moves.
+   */
+  funding(actor: Actor): Promise<BillingFunding>;
   selectFunding(
     actor: Actor,
     funding: "byok" | "credits",
@@ -346,6 +361,34 @@ export function createBillingService(deps: {
       }
       await sync(account.customerId);
       return { ok: true };
+    },
+
+    async funding(actor) {
+      if (!modelCredits) return { funding: null };
+      // One read: the actor's Space, its organization's credit account, and
+      // the membership organization() would check in two further queries.
+      const space = await prisma.space.findFirst({
+        where: {
+          id: actor.spaceId,
+          organization: { members: { some: { userId: actor.userId } } },
+        },
+        select: {
+          organization: {
+            select: { modelCredits: { select: { mode: true, balanceMicros: true } } },
+          },
+        },
+      });
+      if (!space) throw new ORPCError("FORBIDDEN");
+      const credits = space.organization.modelCredits;
+      return {
+        funding:
+          credits?.mode === "byok"
+            ? "byok"
+            : credits && (credits.balanceMicros > 0n || credits.mode === "credits")
+              ? "credits"
+              : null,
+        creditPurchasesEnabled: deps.managedModelsAvailable ?? true,
+      };
     },
 
     async status(actor) {

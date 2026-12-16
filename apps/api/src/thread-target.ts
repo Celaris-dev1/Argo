@@ -1193,16 +1193,22 @@ export async function sendThreadMessage(
     { name: "message_sent", trigger: "user" },
     { id: committed.message.id, at: committed.message.createdAt },
   );
-  await deps.events.notify(target.threadId, committed.eventSeq).catch((error) => {
-    // Subscribers catch up from the durable event cursor after a missed realtime wake.
-    getLogger().error("thread send realtime notification", error);
-  });
-  if (releaseTakeover) {
-    for (const run of committed.runs) {
-      if (steersUserMessage(run)) await releaseTakeover(run.id);
-    }
-  }
-  await enqueueRunsNeedingContinue(deps.jobs, [...committed.routineRuns, ...committed.runs]);
+  // The realtime wake is independent of handing control back and waking the
+  // run, so it overlaps them instead of adding its round trip in series.
+  await Promise.all([
+    deps.events.notify(target.threadId, committed.eventSeq).catch((error) => {
+      // Subscribers catch up from the durable event cursor after a missed realtime wake.
+      getLogger().error("thread send realtime notification", error);
+    }),
+    (async () => {
+      if (releaseTakeover) {
+        for (const run of committed.runs) {
+          if (steersUserMessage(run)) await releaseTakeover(run.id);
+        }
+      }
+      await enqueueRunsNeedingContinue(deps.jobs, [...committed.routineRuns, ...committed.runs]);
+    })(),
+  ]);
   return sendResult(committed.message, committed.runs);
 }
 

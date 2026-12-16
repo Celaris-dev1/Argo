@@ -12,6 +12,33 @@ import type { Prisma, PrismaClient } from "@argo/db";
 
 type MessageDb = PrismaClient | Prisma.TransactionClient;
 
+/**
+ * A page is bounded by count (100) and by bytes: tool-heavy histories made
+ * snapshot payloads multi-megabyte, so opening a chat waited on megabytes of
+ * old blocks. Trimming drops the oldest messages in the page and points
+ * olderCursor at the first kept message, so "load older" still fetches every
+ * trimmed message — nothing is lost, it just arrives on demand. The newest
+ * few messages always stay, even if one alone exceeds the cap, so the open
+ * chat never lands empty.
+ */
+export const MAX_MESSAGE_PAGE_BYTES = 512 * 1024;
+const MIN_MESSAGES_KEPT = 5;
+
+function capMessagePageBytes(messages: ThreadMessage[]): {
+  messages: ThreadMessage[];
+  trimmed: boolean;
+} {
+  let bytes = 2; // "[]"
+  let keepFrom = messages.length;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const size = Buffer.byteLength(JSON.stringify(messages[i])) + 1;
+    if (messages.length - i > MIN_MESSAGES_KEPT && bytes + size > MAX_MESSAGE_PAGE_BYTES) break;
+    bytes += size;
+    keepFrom = i;
+  }
+  return { messages: messages.slice(keepFrom), trimmed: keepFrom > 0 };
+}
+
 const replySelection = {
   threadId: true,
   role: true,
@@ -86,10 +113,20 @@ export async function loadMessagePage(
       (row) => !isPeerReceiptBlocks(row.blocks as MessageBlock[]),
     );
     if (hasSubstantive || includePeerReceipts || !hasOlder || includePeerRuns) {
+      const mapped = visibleRows.map(toThreadMessage);
+      // Peer-run pages feed exports and the bot-messages overlay, which must
+      // stay complete in one pass; the transcript page is byte-capped.
+      const capped = includePeerRuns
+        ? { messages: mapped, trimmed: false }
+        : capMessagePageBytes(mapped);
       return {
         threadId,
-        messages: visibleRows.map(toThreadMessage),
-        olderCursor: hasOlder ? (pageRows[0]?.seq ?? null) : null,
+        messages: capped.messages,
+        olderCursor: capped.trimmed
+          ? (capped.messages[0]?.seq ?? null)
+          : hasOlder
+            ? (pageRows[0]?.seq ?? null)
+            : null,
       };
     }
     // TODO: only rescan when a raw page is entirely peer output. Consider a run relation if

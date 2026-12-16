@@ -154,6 +154,27 @@ function mapBot(
   };
 }
 
+/**
+ * Latest run and newest messages for the same rows. Both reads depend only
+ * on the rows' thread ids, so they run together instead of back to back.
+ */
+async function withLatestRunsAndNewestMessages<T extends { thread: { id: string } | null }>(
+  prisma: PrismaClient,
+  rows: T[],
+  limit: number,
+) {
+  const [withRuns, withMessages] = await Promise.all([
+    withLatestBotRuns(prisma, rows),
+    withNewestThreadMessages(prisma, rows, limit),
+  ]);
+  return withRuns.map((row, index) => ({
+    ...row,
+    thread: row.thread
+      ? { ...row.thread, messages: withMessages[index]?.thread?.messages ?? [] }
+      : null,
+  }));
+}
+
 export function createRepos(
   prisma: PrismaClient,
   capabilities: { phoneCallsEnabled?: boolean; phoneCallRingSeconds?: number } = {},
@@ -206,7 +227,7 @@ export function createRepos(
       },
       orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }],
     });
-    const bots = await withNewestThreadMessages(prisma, await withLatestBotRuns(prisma, rows), 1);
+    const bots = await withLatestRunsAndNewestMessages(prisma, rows, 1);
     return bots.map((bot) => {
       if (!bot.thread) throw new IsolationError("Bot is missing its thread");
       const activeRun = primaryActiveRun(bot.runs);
@@ -362,31 +383,26 @@ export function createRepos(
     },
 
     async listBots(actor: Actor, options: { archived?: boolean } = {}): Promise<Bot[]> {
-      const bots = await withNewestThreadMessages(
-        prisma,
-        await withLatestBotRuns(
-          prisma,
-          await prisma.bot.findMany({
-            where: {
-              spaceId: actor.spaceId,
-              userId: actor.userId,
-              archivedAt: options.archived ? { not: null } : null,
-            },
-            include: {
-              thread: true,
-              runs: activeRunSelection,
-              computer: { select: { scope: true } },
-            },
-            orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }],
-          }),
-        ),
-        SIDEBAR_PREVIEW_MESSAGE_WINDOW,
-      );
+      const rows = await prisma.bot.findMany({
+        where: {
+          spaceId: actor.spaceId,
+          userId: actor.userId,
+          archivedAt: options.archived ? { not: null } : null,
+        },
+        include: {
+          thread: true,
+          runs: activeRunSelection,
+          computer: { select: { scope: true } },
+        },
+        orderBy: [{ pinned: "desc" }, { position: "asc" }, { createdAt: "asc" }],
+      });
       const callThreadIds = capabilities.phoneCallsEnabled
-        ? bots.flatMap((bot) => (bot.thread ? [bot.thread.id] : []))
+        ? rows.flatMap((bot) => (bot.thread ? [bot.thread.id] : []))
         : [];
-      const callMessages = callThreadIds.length
-        ? await prisma.message.findMany({
+      // Ringing-call messages depend only on the thread ids, so this read
+      // overlaps the latest-run/newest-message reads below.
+      const callMessagesPromise = callThreadIds.length
+        ? prisma.message.findMany({
             where: {
               threadId: { in: callThreadIds },
               createdAt: {
@@ -404,8 +420,12 @@ export function createRepos(
             distinct: ["threadId"],
             select: { threadId: true, role: true, blocks: true },
           })
-        : [];
-      const callsByThread = new Map(callMessages.map((message) => [message.threadId, message]));
+        : Promise.resolve([]);
+      const bots = await withLatestRunsAndNewestMessages(
+        prisma,
+        rows,
+        SIDEBAR_PREVIEW_MESSAGE_WINDOW,
+      );
       const candidateRunIds = [
         ...new Set(
           bots.flatMap((bot) =>
@@ -434,7 +454,11 @@ export function createRepos(
         }
         for (const id of missing) checkedRunIds.add(id);
       };
-      await classifyRunIds(candidateRunIds);
+      const [callMessages] = await Promise.all([
+        callMessagesPromise,
+        classifyRunIds(candidateRunIds),
+      ]);
+      const callsByThread = new Map(callMessages.map((message) => [message.threadId, message]));
       return Promise.all(
         bots.map(async (bot) => {
           let messages = bot.thread?.messages ?? [];

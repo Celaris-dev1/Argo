@@ -43,12 +43,13 @@ export function createExternalConversationRepos(prisma: PrismaClient) {
         },
         orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       });
-      const previewed = await withNewestThreadMessages(prisma, rows, 1);
-      const conversationIds = previewed.map((row) => row.id);
-      const senderRows =
+      const conversationIds = rows.map((row) => row.id);
+      // Previews and bot senders both depend only on the rows above.
+      const [previewed, senderRows] = await Promise.all([
+        withNewestThreadMessages(prisma, rows, 1),
         conversationIds.length === 0
-          ? []
-          : await prisma.$queryRaw<ExternalBotSenderRow[]>(Prisma.sql`
+          ? Promise.resolve([] as ExternalBotSenderRow[])
+          : prisma.$queryRaw<ExternalBotSenderRow[]>(Prisma.sql`
               SELECT e."externalConversationId", e."senderId", e."senderName"
               FROM unnest(${conversationIds}::text[]) AS c(id)
               CROSS JOIN LATERAL (
@@ -59,7 +60,8 @@ export function createExternalConversationRepos(prisma: PrismaClient) {
                 LIMIT 100
               ) e
               ORDER BY e."externalConversationId", e."createdAt" DESC
-            `);
+            `),
+      ]);
       const messagesByConversation = new Map<
         string,
         Array<{ senderId: string; senderName: string }>
