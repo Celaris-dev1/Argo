@@ -22,12 +22,8 @@ describe("first bot task", () => {
     expect(firstBotTask("ada@outlook.co.uk", env)).toBe(
       `Find today's top story.\n\n${FIRST_TASK_FOLLOW_UP}`,
     );
-    expect(firstBotTask("ada", env)).toBe(
-      `Find today's top story.\n\n${FIRST_TASK_FOLLOW_UP}`,
-    );
-    expect(firstBotTask(null, env)).toBe(
-      `Find today's top story.\n\n${FIRST_TASK_FOLLOW_UP}`,
-    );
+    expect(firstBotTask("ada", env)).toBe(`Find today's top story.\n\n${FIRST_TASK_FOLLOW_UP}`);
+    expect(firstBotTask(null, env)).toBe(`Find today's top story.\n\n${FIRST_TASK_FOLLOW_UP}`);
   });
 
   it("ends by asking for one concrete next task and a routine offer", () => {
