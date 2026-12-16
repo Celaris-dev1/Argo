@@ -245,9 +245,20 @@ const SHARED_EMAIL_DOMAIN =
   /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|mail|yandex|zoho|qq|163|126|duck|hey|fastmail|tutanota|tuta)\./;
 
 /**
+ * Closing instruction appended to the deployment's first task, in the person's voice because the
+ * task is sent as their opening message. A first run that ends flat leaves most people with
+ * nothing queued, so the bot has to land one concrete next job and offer it as a routine it
+ * sets up itself, in the same session.
+ */
+export const FIRST_TASK_FOLLOW_UP =
+  "When you finish, don't end with a menu of ideas. Pick the single most useful thing you could do for me next based on what you just did: one concrete task you can start right now on your own computer, the full version, not a watered-down one. Offer to run it, then ask whether I want that same job as a daily routine. If I say yes, set the routine up yourself in this chat instead of telling me how.";
+
+/**
  * The task a deployment gives each person's first bot, so their first screen shows finished work
  * instead of a question. ARGO_FIRST_BOT_TASK is the task; ARGO_FIRST_BOT_SITE_TASK, when set,
  * replaces it for an address at the person's own domain, with {site} standing for that domain.
+ * Either way the follow-up instruction rides along; a task the person typed themselves is sent
+ * untouched (see startFirstBotTask).
  */
 export function firstBotTask(
   email: string | null | undefined,
@@ -260,9 +271,10 @@ export function firstBotTask(
   const siteTask = env.siteTask?.trim();
   const domain = email?.split("@")[1]?.trim().toLowerCase();
   if (siteTask?.includes("{site}") && domain && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
-    if (!SHARED_EMAIL_DOMAIN.test(domain)) return siteTask.replaceAll("{site}", domain);
+    if (!SHARED_EMAIL_DOMAIN.test(domain))
+      return `${siteTask.replaceAll("{site}", domain)}\n\n${FIRST_TASK_FOLLOW_UP}`;
   }
-  return task;
+  return task ? `${task}\n\n${FIRST_TASK_FOLLOW_UP}` : undefined;
 }
 
 /**
