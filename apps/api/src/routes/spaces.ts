@@ -231,13 +231,14 @@ async function memberSpaceNavigation(
   repos: ReturnType<typeof createRepos>,
   groupRepos: ReturnType<typeof createGroupRepos>,
 ): Promise<SpaceNavigation> {
-  const currentSpace = await deps.prisma.space.findUnique({
-    where: { id: actor.spaceId },
-    select: { organizationId: true },
-  });
-  if (!currentSpace) throw new IsolationError();
+  // One query for every membership in the current Space's organization. The
+  // relation filter resolves the organization from the current Space inside
+  // the same statement; a missing Space matches no organization at all.
   const memberships = await deps.prisma.spaceMember.findMany({
-    where: { userId: actor.userId, organizationId: currentSpace.organizationId },
+    where: {
+      userId: actor.userId,
+      space: { organization: { spaces: { some: { id: actor.spaceId } } } },
+    },
     select: {
       spaceId: true,
       role: true,
@@ -245,6 +246,8 @@ async function memberSpaceNavigation(
     },
     orderBy: { createdAt: "asc" },
   });
+  const currentMembership = memberships.find((membership) => membership.spaceId === actor.spaceId);
+  if (!currentMembership) throw new IsolationError();
   const spaceIds = memberships.map((membership) => membership.spaceId);
   const inactiveSpaceIds = spaceIds.filter((spaceId) => spaceId !== actor.spaceId);
   const [
@@ -282,8 +285,6 @@ async function memberSpaceNavigation(
     ...contentBots.map((row) => row.spaceId),
     ...contentGroups.map((row) => row.spaceId),
   ]);
-  const currentMembership = memberships.find((membership) => membership.spaceId === actor.spaceId);
-  if (!currentMembership) throw new IsolationError();
   const botsBySpace = partitionBySpace([...currentBots, ...inactiveBots]);
   const groupsBySpace = partitionBySpace([...currentGroups, ...inactiveGroups]);
   const sectionsBySpace = partitionBySpace(botSections);

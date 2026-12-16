@@ -75,14 +75,26 @@ export function threadsRoutes(ctx: RouterContext) {
     input: Parameters<typeof sendThreadMessage>[3] & { botId?: string; groupId?: string },
     startRoutines?: Parameters<typeof sendThreadMessage>[5],
   ) => {
-    const setup = await modelSetup(deps, actor);
+    // Model setup, target resolution, and the teaching check are independent
+    // reads; run them together. Awaiting setup first keeps the model-required
+    // error ahead of a missing target, as before.
+    const setupPromise = modelSetup(deps, actor);
+    const targetPromise = resolveThreadTarget(deps.prisma, actor, input);
+    const teachingPromise = targetPromise.then((target) =>
+      target.kind === "bot"
+        ? assertTeachingSendAllowed(deps.prisma, actor.spaceId, target.botId)
+        : undefined,
+    );
+    // If setup rejects first, these still settle unobserved; keep that from
+    // surfacing as an unhandled rejection. Awaiting them below rethrows.
+    targetPromise.catch(() => undefined);
+    teachingPromise.catch(() => undefined);
+    const setup = await setupPromise;
     if (setup.needsModel) {
       throw new ORPCError("BAD_REQUEST", { message: MODEL_REQUIRED_SEND_ERROR });
     }
-    const target = await resolveThreadTarget(deps.prisma, actor, input);
-    if (target.kind === "bot") {
-      await assertTeachingSendAllowed(deps.prisma, actor.spaceId, target.botId);
-    }
+    const target = await targetPromise;
+    await teachingPromise;
     const confirmingImages =
       input.imageHandling === "confirm" && Boolean(input.artifactIds?.length);
     // Reuse the funding modelSetup resolved; a send never asks billing twice.

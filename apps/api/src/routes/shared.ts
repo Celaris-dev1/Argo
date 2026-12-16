@@ -7,7 +7,6 @@ import {
 } from "@argo/adapters";
 import type { Actor, Me } from "@argo/contracts";
 import { attachmentMaxBytes, attachmentMaxCount, canonicalPiProviderId } from "@argo/contracts";
-import { isAdmin } from "../admins.js";
 import type { RouterDeps } from "../router.js";
 
 export { createAdapterContext as computerContext } from "@argo/adapter-kit";
@@ -19,22 +18,25 @@ function hostCredentials(active: boolean, provider: string) {
 }
 
 export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
-  const [user, setup, admin] = await Promise.all([
+  const [user, setup, acceptedTerms] = await Promise.all([
     deps.prisma.user.findUniqueOrThrow({
       where: { id: actor.userId },
       select: {
         email: true,
+        emailVerified: true,
         name: true,
         timezone: true,
         signupSurvey: { select: { userId: true } },
       },
     }),
     modelSetup(deps, actor),
-    isAdmin(deps, actor.userId),
+    termsAccepted(deps, actor.userId),
   ]);
-  const pendingTerms = (await termsAccepted(deps, actor.userId))
-    ? null
-    : (deps.env.termsOfUse ?? null);
+  // The admin check reads the same user row; isAdmin() would fetch it again.
+  const admin = Boolean(
+    user.emailVerified && (deps.env.adminEmails ?? []).includes(user.email.toLowerCase()),
+  );
+  const pendingTerms = acceptedTerms ? null : (deps.env.termsOfUse ?? null);
   return {
     ticketBoardEnabled: deps.env.ticketBoardEnabled === true,
     phoneCallsEnabled: deps.env.phoneCallsEnabled === true,
@@ -79,14 +81,32 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
   };
 }
 
+/**
+ * Accepted Terms, per database client. Acceptance of a version is only ever
+ * added, never withdrawn, so a positive answer cannot go stale; a negative
+ * is never cached, so accepting on another shard is seen on the next read.
+ */
+const acceptedTermsByClient = new WeakMap<object, Set<string>>();
+const MAX_CACHED_TERM_ACCEPTANCES = 10_000;
+
 /** Whether this account accepted the operator's current Terms of Use, or none are configured. */
 export async function termsAccepted(deps: RouterDeps, userId: string): Promise<boolean> {
   const terms = deps.env.termsOfUse;
   if (!terms) return true;
+  const key = `${terms.version}\u0000${userId}`;
+  let accepted = acceptedTermsByClient.get(deps.prisma);
+  if (accepted?.has(key)) return true;
   const row = await deps.prisma.termsAcceptance.findUnique({
     where: { userId_version: { userId, version: terms.version } },
     select: { userId: true },
   });
+  if (row) {
+    if (!accepted || accepted.size >= MAX_CACHED_TERM_ACCEPTANCES) {
+      accepted = new Set();
+      acceptedTermsByClient.set(deps.prisma, accepted);
+    }
+    accepted.add(key);
+  }
   return row !== null;
 }
 
@@ -100,20 +120,63 @@ function computerHostFor(
   return null;
 }
 
+type DeploymentModelSettings = {
+  defaultModelProvider: string | null;
+  defaultModelId: string | null;
+  computerHost: string | null;
+} | null;
+
+/**
+ * The deployment-settings fields model routing reads, cached briefly per
+ * database client. They change only when the operator edits them, so each
+ * shard may serve the previous default model/computer host for up to the
+ * TTL after an edit; nothing here authorizes a user or moves money. The
+ * credential cipher column is deliberately never selected or cached.
+ */
+const DEPLOYMENT_SETTINGS_TTL_MS = 5_000;
+const deploymentSettingsByClient = new WeakMap<
+  object,
+  { expiresAt: number; settings: Promise<DeploymentModelSettings> }
+>();
+
+function deploymentModelSettings(deps: RouterDeps): Promise<DeploymentModelSettings> {
+  const cached = deploymentSettingsByClient.get(deps.prisma);
+  if (cached && cached.expiresAt > Date.now()) return cached.settings;
+  const settings = deps.prisma.deploymentSettings
+    .findUnique({
+      where: { id: "default" },
+      select: { defaultModelProvider: true, defaultModelId: true, computerHost: true },
+    })
+    .catch((error: unknown) => {
+      // A failed read must not be served from cache until the TTL ends.
+      if (deploymentSettingsByClient.get(deps.prisma)?.settings === settings)
+        deploymentSettingsByClient.delete(deps.prisma);
+      throw error;
+    });
+  deploymentSettingsByClient.set(deps.prisma, {
+    expiresAt: Date.now() + DEPLOYMENT_SETTINGS_TTL_MS,
+    settings,
+  });
+  return settings;
+}
+
 /** The main model chat runs: the member's while it can run, else the deployment's. */
 export async function modelSetup(deps: RouterDeps, actor: Actor) {
+  // Funding is independent of the member's model; start it now instead of
+  // after the member chain, and read only the funding fields, not the full
+  // billing status report.
+  const fundingPromise = deps.billing ? deps.billing.funding(actor) : Promise.resolve(null);
   const [member, settings] = await Promise.all([
     resolveMemberMainModel({ prisma: deps.prisma, secretStore: deps.secrets }, actor),
-    deps.prisma.deploymentSettings.findUnique({ where: { id: "default" } }),
+    deploymentModelSettings(deps),
   ]);
-  const main =
-    member &&
-    (member.credential ||
-      (deps.billing?.modelCreditsEnabled &&
-        (await hasHostedModelCredits(deps.prisma, actor, member.provider))))
-      ? member
-      : null;
-  const funding = deps.billing ? await deps.billing.status(actor) : null;
+  const [hosted, funding] = await Promise.all([
+    member && !member.credential && deps.billing?.modelCreditsEnabled
+      ? hasHostedModelCredits(deps.prisma, actor, member.provider)
+      : Promise.resolve(false),
+    fundingPromise,
+  ]);
+  const main = member && (member.credential || hosted) ? member : null;
   const hasDeployment =
     Boolean(deps.env.deploymentModelConfigured) &&
     (!funding?.creditPurchasesEnabled || funding.funding === "credits");

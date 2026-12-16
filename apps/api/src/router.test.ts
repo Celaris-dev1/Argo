@@ -491,7 +491,10 @@ describe("billing", () => {
   });
 
   it("enables billing on me for admins too", async () => {
-    const billing = { status: vi.fn() } as unknown as RouterDeps["billing"];
+    const billing = {
+      status: vi.fn(),
+      funding: vi.fn().mockResolvedValue({ funding: null }),
+    } as unknown as RouterDeps["billing"];
     await expect(billingDeps(false, billing).me()).resolves.toMatchObject({
       billingEnabled: true,
     });
@@ -501,7 +504,10 @@ describe("billing", () => {
   });
 
   it("asks hosted users the signup survey until they answer or skip it", async () => {
-    const billing = { status: vi.fn() } as unknown as RouterDeps["billing"];
+    const billing = {
+      status: vi.fn(),
+      funding: vi.fn().mockResolvedValue({ funding: null }),
+    } as unknown as RouterDeps["billing"];
     await expect(billingDeps(false).me()).resolves.toMatchObject({ needsSignupSurvey: false });
     await expect(billingDeps(false, billing).me()).resolves.toMatchObject({
       needsSignupSurvey: true,
@@ -2122,7 +2128,11 @@ describe("MCP server health", () => {
       secret: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
       user: {
         findUnique: vi.fn(async () => ({ email: "owner@argo.test", emailVerified: true })),
-        findUniqueOrThrow: vi.fn(async () => ({ email: "owner@argo.test", name: "Owner" })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          email: "owner@argo.test",
+          emailVerified: true,
+          name: "Owner",
+        })),
       },
       deploymentSettings: { findUnique: vi.fn().mockResolvedValue({ ownerUserId: "owner-1" }) },
       $executeRaw: vi.fn(async () => 1),

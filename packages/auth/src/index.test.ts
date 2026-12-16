@@ -117,6 +117,8 @@ describe("authRateLimitOptions", () => {
         "/passkey/verify-authentication": { window: 15 * 60, max: 10 },
         "/passkey/verify-registration": { window: 15 * 60, max: 10 },
         "/passkey/generate-authenticate-options": { window: 60, max: 30 },
+        "/ok": false,
+        "/get-session": false,
       },
     });
   });

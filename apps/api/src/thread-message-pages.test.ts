@@ -681,6 +681,29 @@ describe("thread message pages", () => {
     expect(page.olderCursor).toBe(4);
   });
 
+  it("byte-caps a page of large messages and keeps trimmed ones reachable", async () => {
+    const big = "x".repeat(200_000);
+    const findMany = vi.fn(async () =>
+      [9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((seq) => ({
+        id: `message-${seq}`,
+        threadId: "thread-1",
+        seq,
+        role: "bot",
+        blocks: [{ kind: "text", text: big }],
+        runId: null,
+        createdAt: new Date("2026-08-16T00:00:00.000Z"),
+      })),
+    );
+    const prisma = { message: { findMany } } as unknown as PrismaClient;
+
+    const page = await loadMessagePage(prisma, "thread-1", undefined, 100);
+
+    // The newest five always stay; the rest wait behind the cursor, which
+    // points at the first kept message so paging fetches the trimmed ones.
+    expect(page.messages.map((message) => message.seq)).toEqual([5, 6, 7, 8, 9]);
+    expect(page.olderCursor).toBe(5);
+  });
+
   it("ends pagination when the database returns no lookahead row", async () => {
     const findMany = vi.fn(async () => [
       {
