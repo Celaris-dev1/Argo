@@ -455,6 +455,7 @@ it.each([false, true])(
         "Integrations",
         "Skills",
         "Messaging",
+        "AI data sharing",
       ];
       const start = titles.indexOf("Artifacts");
       expect(titles.slice(start, start + links.length)).toEqual(links);
