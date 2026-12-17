@@ -174,6 +174,15 @@ class ConfiguredIntegrationProvider implements ManagedConnectorProvider {
     return (await this.resolve())?.catalog(context, query) ?? [];
   }
   async discoverTools(context: AdapterContext) {
+    // Both managed providers discover nothing without a connected account of their
+    // own, so a run with none must not pay a settings lookup (and secret load)
+    // per provider just to learn that. Callers that do not enumerate connections
+    // keep the resolve-and-ask path.
+    if (
+      context.connectedConnections &&
+      !context.connectedConnections.some((connection) => connection.connectorId === this.id)
+    )
+      return [];
     return (await this.resolve())?.discoverTools(context) ?? [];
   }
   async listConnectedExternalIds(context: AdapterContext) {

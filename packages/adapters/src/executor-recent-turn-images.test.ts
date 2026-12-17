@@ -88,7 +88,6 @@ function historyMessages(): Array<{
 async function runWithModel(
   modelId: string,
   switchModel?: { provider: string; modelId: string; credentialId?: string },
-  backupReadFails = false,
   scripted = false,
   finalizeSuccessfully = true,
   hooks?: RunHooks,
@@ -211,9 +210,6 @@ async function runWithModel(
     userModelRoleChoice: {
       findMany: vi.fn(async ({ where }: { where: { role: string } }) => {
         if (where.role !== "main") return [];
-        // The run reads its main model first and its fallbacks just before the model call.
-        if (backupReadFails && prisma.userModelRoleChoice.findMany.mock.calls.length > 1)
-          throw new Error("Backup list unavailable");
         return switchModel ? [{ ...switchModel, position: 1, thinkingLevel: null }] : [];
       }),
     },
@@ -328,7 +324,6 @@ describe("recent turn images follow model vision", () => {
       TEXT_ONLY_MODEL,
       undefined,
       false,
-      false,
       true,
       { useComputer: true },
     );
@@ -347,7 +342,6 @@ describe("recent turn images follow model vision", () => {
     const { request, steering, writeFile } = await runWithModel(
       TEXT_ONLY_MODEL,
       undefined,
-      false,
       false,
       true,
       {
@@ -382,17 +376,18 @@ describe("recent turn images follow model vision", () => {
     expect(get).toHaveBeenCalledWith("shot.png", expect.anything());
   });
 
-  it("continues with no backups when the indexed lookup fails", async () => {
-    const { prisma, request } = await runWithModel(TEXT_ONLY_MODEL, undefined, true);
-    expect(request.fallbackModels).toEqual([]);
-    expect(request.resolveFallbackModel).toBeUndefined();
+  it("reads backups in the same role lookup as the main model", async () => {
+    const backup = { provider: "openrouter", modelId: "openai/gpt-4o" };
+    const { prisma, request } = await runWithModel(TEXT_ONLY_MODEL, backup);
+    expect(request.fallbackModels).toEqual([{ provider: backup.provider, id: backup.modelId }]);
+    expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: "user-1", role: "main" } }),
     );
   });
 
   it("does not read or configure backups for scripted runs", async () => {
-    const { prisma, request } = await runWithModel(TEXT_ONLY_MODEL, undefined, false, true);
+    const { prisma, request } = await runWithModel(TEXT_ONLY_MODEL, undefined, true);
     // Only the main model itself is read.
     expect(prisma.userModelRoleChoice.findMany).toHaveBeenCalledTimes(1);
     expect(request.fallbackModels).toEqual([]);
@@ -503,7 +498,7 @@ describe("recent turn images follow model vision", () => {
 
 describe("screen lifecycle after run completion", () => {
   it("keeps only a successfully finalized run's screen warm and uses a dedicated screen fence", async () => {
-    const completed = await runWithModel(VISION_MODEL, undefined, false, false, true, {
+    const completed = await runWithModel(VISION_MODEL, undefined, false, true, {
       useComputer: true,
     });
     expect(completed.releaseScreen).toHaveBeenCalledOnce();
@@ -512,7 +507,7 @@ describe("screen lifecycle after run completion", () => {
       screenLeaseId: "run-1:7",
     });
 
-    const unfinished = await runWithModel(VISION_MODEL, undefined, false, false, false, {
+    const unfinished = await runWithModel(VISION_MODEL, undefined, false, false, {
       useComputer: true,
     });
     expect(unfinished.releaseScreen).toHaveBeenCalledOnce();
@@ -529,7 +524,7 @@ describe("screen lifecycle after run completion", () => {
     let completed: Awaited<ReturnType<typeof runWithModel>> | undefined;
 
     try {
-      completed = await runWithModel(VISION_MODEL, undefined, false, false, true, {
+      completed = await runWithModel(VISION_MODEL, undefined, false, true, {
         runtimeGate,
         notificationGate,
         useComputer: true,

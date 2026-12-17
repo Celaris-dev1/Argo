@@ -96,11 +96,7 @@ import {
 import { createMediaGenerationProvider } from "./media-generation-factory.js";
 import { loadAgentMemoryContext } from "./memory-context.js";
 import { HostedModelCreditsRequiredError } from "./model-credit-observer.js";
-import {
-  effectiveModelRole,
-  resolveMemberMainModel,
-  selectConfiguredModel,
-} from "./model-roles.js";
+import { resolveMemberMainModelWithBackups, selectConfiguredModel } from "./model-roles.js";
 import {
   findConnectedModelCredential,
   PINNED_PROVIDER_NOT_CONNECTED,
@@ -153,7 +149,6 @@ import { withRunLease } from "./run-messages.js";
 import {
   cloudflareRunFields,
   isTerminalModelSetupError,
-  modelCreditBillingEnabled,
   resolveConnectedModelKey,
   resolveConnectedRunModel,
   resolveModelKey,
@@ -463,6 +458,13 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
 
       const runSecrets = [...deps.secrets];
       let dispatchHandedOff = false;
+      // Stage marks for the setup path between execution start and the model
+      // opening, logged once below so a slow first response names its stage.
+      const setupMarks: Record<string, number> = {};
+      const setupStartedAt = Date.now();
+      const markSetup = (stage: string) => {
+        setupMarks[stage] = Date.now() - setupStartedAt;
+      };
       try {
         // Durable run ownership and its heartbeat now carry recovery. Model,
         // integration and computer setup must not occupy a queue dispatch slot.
@@ -486,7 +488,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           peerMessage,
           task,
           storedConnections,
-          main,
+          mainModel,
           settings,
           configuredMemory,
           savedSkills,
@@ -517,7 +519,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               status: true,
             },
           }),
-          resolveMemberMainModel(deps, run),
+          resolveMemberMainModelWithBackups(deps, run),
           deps.prisma.deploymentSettings.findUnique({
             where: { id: "default" },
           }),
@@ -534,6 +536,13 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           deps.paymentWallet ? loadPurchaseRedactions(deps, run) : [],
           loadRunLoginRedactions(deps.prisma, deps.secretStore, run, run.id),
         ]);
+        markSetup("context");
+        const main = mainModel.main;
+        // The settings row above already carries the billing flag; re-reading it
+        // for every model-resolution check is serial round trips on a contended
+        // pool. One snapshot also keeps the checks consistent within the run.
+        const billingEnabled = deps.billingEnabled ?? settings?.modelCreditsEnabled === true;
+        const modelDeps = { ...deps, billingEnabled };
         const historySearchBeforeSeq =
           contextStrategy !== "current" && run.sourceMessageId
             ? (messages.find((message) => message.id === run.sourceMessageId)?.seq ??
@@ -611,7 +620,12 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           : null;
         const semanticMemory: SemanticMemoryProvider | null = configuredMemory?.provider ?? null;
 
-        await deps.events.append({
+        // The started event, connector discovery, and the context loads below
+        // are independent reads/writes; run them together instead of paying
+        // each one's pool wait in series before the model can open. The guards
+        // keep a failure in one from surfacing as unhandled if another throws
+        // first; the Promise.all below still reports the real error.
+        const startedEventPromise = deps.events.append({
           spaceId: run.spaceId,
           threadId: thread.id,
           botId: bot.id,
@@ -619,10 +633,11 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           runId,
           payload: { trigger: run.trigger, routineId: run.routineId },
         });
-
+        void startedEventPromise.catch(() => undefined);
         const discoveredPromise = deps.connector
           ? deps.connector.discoverTools(context)
           : Promise.resolve([]);
+        void discoveredPromise.catch(() => undefined);
         const threadContext = threadContextForRun(
           run.trigger,
           {
@@ -722,6 +737,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               )
             : Promise.resolve(null);
         const [
+          ,
           discovered,
           currentTurnImages,
           memoryContext,
@@ -729,6 +745,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           ticketContext,
           recalled,
         ] = await Promise.all([
+          startedEventPromise,
           discoveredPromise,
           loadCurrentTurnImages(deps, turnBlocks, context),
           messagingChannelRun
@@ -748,6 +765,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               }),
           recallPromise,
         ]);
+        markSetup("discovery");
         const semanticMemoryEnabled = Boolean(semanticMemory) && !messagingChannelRun;
         let recalledMemory = "";
         let recallSucceeded = false;
@@ -772,19 +790,14 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         const runtimeFallback = runtimeFallbackModel(deps.runtime);
         const pinError =
           run.modelPinned &&
-          !(
-            (await modelCreditBillingEnabled(deps)) &&
-            modelChoice.modelProvider === runDeployment?.provider
-          )
+          !(billingEnabled && modelChoice.modelProvider === runDeployment?.provider)
             ? pinnedModelCredentialError(modelChoice, overrideCredential)
             : undefined;
         const selected = selectConfiguredModel({
           override: modelChoice,
           overrideCredential,
           main,
-          hostedProvider: (await modelCreditBillingEnabled(deps))
-            ? resolveDeploymentModel().provider
-            : undefined,
+          hostedProvider: billingEnabled ? resolveDeploymentModel().provider : undefined,
           defaults: { settings, deployment: runDeployment },
         });
         const selectedProvider = selected.provider ?? runtimeFallback?.provider;
@@ -814,23 +827,12 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           return;
         }
         const modelAccessDenied = async () =>
-          (await modelCreditBillingEnabled(deps)) &&
-          !(await spaceHasModelAccess(deps.prisma, run.spaceId));
+          billingEnabled && !(await spaceHasModelAccess(deps.prisma, run.spaceId));
         const scripted = deps.runtime.describe().capabilities.scripted;
-        let backupChoices: Promise<ModelRoleChoice[]> | undefined;
-        const loadBackups = () =>
-          (backupChoices ??= scripted
-            ? Promise.resolve([])
-            : effectiveModelRole(deps.prisma, run, "main", {
-                settings,
-                deployment: runDeployment,
-              }).then(
-                (role) => role.backups,
-                (error: unknown) => {
-                  getLogger().warn("Backup models could not be loaded", { runId, error });
-                  return [];
-                },
-              ));
+        // Backups arrived with the main model in the context load above; the
+        // deployment fallback for "main" carries none of its own, so this is
+        // the same list a second role read would return, without the round trip.
+        const loadBackups = () => Promise.resolve(scripted ? [] : mainModel.backups);
         // Backups that could not start here are not offered again once the model runs.
         const backupsUnavailable = new Set<ModelRoleChoice>();
         // A main model with no connection, or whose provider refused its sign-in, runs on the
@@ -840,7 +842,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           for (const choice of await loadBackups()) {
             try {
               const backup = await resolveConnectedModelKey(
-                deps,
+                modelDeps,
                 run,
                 choice.provider,
                 choice.modelId,
@@ -883,7 +885,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               credential: selected.credential,
               thinkingLevel: selected.thinkingLevel,
               resolved: await resolveModelKey(
-                deps,
+                modelDeps,
                 run.userId,
                 run.spaceId,
                 selected.credential,
@@ -932,6 +934,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           });
         }
 
+        markSetup("model");
         if (!bot.computer) throw new Error("Bot has no computer");
         const storedComputer = bot.computer;
         const computerMode = parseComputerMode(storedComputer.scope);
@@ -1010,13 +1013,10 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         let recentThreadFiles: Awaited<ReturnType<typeof listRecentThreadFiles>> = [];
         try {
           if (artifacts) {
-            currentTurnFiles = await listCurrentTurnFiles(deps, turnBlocks, context);
-            recentThreadFiles = await listRecentThreadFiles(
-              deps,
-              history,
-              historyMessages,
-              recentFilesInput,
-            );
+            [currentTurnFiles, recentThreadFiles] = await Promise.all([
+              listCurrentTurnFiles(deps, turnBlocks, context),
+              listRecentThreadFiles(deps, history, historyMessages, recentFilesInput),
+            ]);
           }
         } catch (error) {
           await workspaceCheckpoint.flush().catch(() => undefined);
@@ -1410,36 +1410,65 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               (request) => redactSecrets(JSON.stringify(request), runSecrets),
               { exposedToolNames: new Set(tools.map((tool) => tool.name)) },
             );
-        const replyContext = await loadReplyContext(deps.prisma, thread.id, run.sourceMessageId);
-        let userTimeZone: string | null | undefined;
-        let releaseNote: string | undefined;
-        try {
-          const user = await deps.prisma.user.findUnique({
-            where: { id: run.userId },
-            select: { timezone: true, announcedRelease: true, createdAt: true },
-          });
-          userTimeZone = user?.timezone;
-          releaseNote = releaseAnnouncement({
-            trigger: run.trigger as RunTrigger,
-            announcedRelease: user?.announcedRelease,
-            userCreatedAt: user?.createdAt,
-          });
-        } catch {
-          // Timezone is optional context; a lookup failure must not prevent a run.
-        }
-        let lateRoutineNote: string | undefined;
-        if (run.trigger === "routine" && run.routineId && run.clientNonce) {
-          try {
-            const routine = await deps.prisma.routine.findUnique({
-              where: { id: run.routineId },
-              select: { crons: true, timezone: true },
-            });
-            if (routine)
-              lateRoutineNote = lateRoutineRunInstruction(run, routine, executionStartedAt);
-          } catch {
-            // Lateness is optional context; a lookup failure must not prevent a run.
-          }
-        }
+        // Independent prompt context, loaded together: in series each one paid
+        // its own pool wait right before the model could open.
+        const [replyContext, userContext, lateRoutineNote, teammates, groupDirectory] =
+          await Promise.all([
+            loadReplyContext(deps.prisma, thread.id, run.sourceMessageId),
+            (async () => {
+              try {
+                const user = await deps.prisma.user.findUnique({
+                  where: { id: run.userId },
+                  select: { timezone: true, announcedRelease: true, createdAt: true },
+                });
+                return {
+                  userTimeZone: user?.timezone,
+                  releaseNote: releaseAnnouncement({
+                    trigger: run.trigger as RunTrigger,
+                    announcedRelease: user?.announcedRelease,
+                    userCreatedAt: user?.createdAt,
+                  }),
+                };
+              } catch {
+                // Timezone is optional context; a lookup failure must not prevent a run.
+                return { userTimeZone: undefined, releaseNote: undefined };
+              }
+            })(),
+            (async () => {
+              if (run.trigger !== "routine" || !run.routineId || !run.clientNonce) return undefined;
+              try {
+                const routine = await deps.prisma.routine.findUnique({
+                  where: { id: run.routineId },
+                  select: { crons: true, timezone: true },
+                });
+                return routine
+                  ? lateRoutineRunInstruction(run, routine, executionStartedAt)
+                  : undefined;
+              } catch {
+                // Lateness is optional context; a lookup failure must not prevent a run.
+                return undefined;
+              }
+            })(),
+            // Without a roster a bot only knows the bots it spawned itself.
+            thread.groupId
+              ? []
+              : deps.prisma.bot.findMany({
+                  where: {
+                    spaceId: run.spaceId,
+                    userId: run.userId,
+                    archivedAt: null,
+                    id: { not: bot.id },
+                    thread: { isNot: null },
+                  },
+                  select: { id: true, name: true, description: true },
+                  orderBy: { createdAt: "asc" },
+                  take: BOT_DIRECTORY_LIMIT,
+                }),
+            !thread.groupId ? loadBotGroupDirectory(deps.prisma, run) : undefined,
+          ]);
+        const { userTimeZone, releaseNote } = userContext;
+        const botDirectory =
+          [renderBotDirectory(teammates), groupDirectory].filter(Boolean).join("\n\n") || undefined;
         const prompt = [
           replyContext,
           run.trigger === "reaction" && replyContext ? undefined : basePrompt,
@@ -1482,26 +1511,6 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
             })
           : history;
         const runtimeHistory = [...historicalContext, ...historyWithImages];
-        // Without a roster a bot only knows the bots it spawned itself.
-        const [teammates, groupDirectory] = await Promise.all([
-          thread.groupId
-            ? []
-            : deps.prisma.bot.findMany({
-                where: {
-                  spaceId: run.spaceId,
-                  userId: run.userId,
-                  archivedAt: null,
-                  id: { not: bot.id },
-                  thread: { isNot: null },
-                },
-                select: { id: true, name: true, description: true },
-                orderBy: { createdAt: "asc" },
-                take: BOT_DIRECTORY_LIMIT,
-              }),
-          !thread.groupId ? loadBotGroupDirectory(deps.prisma, run) : undefined,
-        ]);
-        const botDirectory =
-          [renderBotDirectory(teammates), groupDirectory].filter(Boolean).join("\n\n") || undefined;
 
         if (heldForTakeover) {
           const releasedCheckpoint = takeoverCheckpointOf(
@@ -1566,6 +1575,16 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           return true;
         };
 
+        getLogger().info("run.setup_timing", {
+          "run.id": runId,
+          trigger: run.trigger,
+          "model.provider": runModelProvider,
+          "model.id": runModelId,
+          "run.setup_context_ms": setupMarks.context,
+          "run.setup_discovery_ms": setupMarks.discovery,
+          "run.setup_model_ms": setupMarks.model,
+          "run.setup_total_ms": Date.now() - setupStartedAt,
+        });
         const stopWorkStatus = startWorkStatusPulse(ctx);
         try {
           if (checkpointLoadError) throw checkpointLoadError;
