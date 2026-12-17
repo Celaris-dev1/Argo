@@ -62,6 +62,10 @@ screen lasts before control expires.
 `MODEL_STREAM_MAX_RETRIES` (0 to 5, default `1`) retries a model stream that fails partway; more
 retries let long turns survive brief provider failures.
 
+`MODEL_FIRST_OUTPUT_TIMEOUT_MS` (0 to 120000, default `4000`) bounds how long a model may produce
+no thinking, text, or tool call before the run moves to its next configured backup model. Set `0`
+to disable it, or raise it for reasoning endpoints that think silently for longer.
+
 ## Feature switches
 
 | Variable | Default | Effect |
