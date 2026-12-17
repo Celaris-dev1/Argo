@@ -65,9 +65,11 @@ const plaintexts: Record<string, string> = {
 async function runTurn({
   primaryConnected,
   backupConnected = true,
+  deploymentDefault = false,
 }: {
   primaryConnected: boolean;
   backupConnected?: boolean;
+  deploymentDefault?: boolean;
 }) {
   const run: Record<string, unknown> = {
     id: "run-1",
@@ -210,15 +212,18 @@ async function runTurn({
       userActionAutoReviewPreference: { findUnique: vi.fn(async () => null) },
       artifact: { findMany: vi.fn(async () => []) },
     },
-    [
-      { userId: USER_ID, role: "main", position: 0, thinkingLevel: null, ...PRIMARY },
-      { userId: USER_ID, role: "main", position: 1, thinkingLevel: null, ...BACKUP },
-    ],
+    deploymentDefault
+      ? []
+      : [
+          { userId: USER_ID, role: "main", position: 0, thinkingLevel: null, ...PRIMARY },
+          { userId: USER_ID, role: "main", position: 1, thinkingLevel: null, ...BACKUP },
+        ],
   );
   const finalizeRun = vi.fn(async () => ({ continuationRunId: null }));
   const executor = createRunExecutor({
     prisma,
     billingEnabled: false,
+    deploymentModelConfigured: deploymentDefault,
     secretStore: {
       load: vi.fn(async (_ciphertext: string, secretId: string) => plaintexts[secretId]),
       put: vi.fn(async () => ({ ciphertext: "sealed-marker" })),
@@ -247,6 +252,17 @@ async function runTurn({
 describe("a main model that cannot start runs on the member's backup", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("offers the operator's deployment backup behind the deployment default", async () => {
+    vi.stubEnv("PI_DEFAULT_PROVIDER", "local");
+    vi.stubEnv("PI_DEFAULT_MODEL", "cerberus");
+    vi.stubEnv("ARGO_LOCAL_MODELS", "cerberus,qwen");
+    vi.stubEnv("PI_DEFAULT_BACKUP_MODELS", "qwen,cerberus");
+    const { request } = await runTurn({ primaryConnected: false, deploymentDefault: true });
+    expect(request?.model).toMatchObject({ provider: "local", id: "cerberus" });
+    expect(request?.fallbackModels).toEqual([{ provider: "local", id: "qwen" }]);
   });
 
   it("starts on the backup when the main model has no connection", async () => {

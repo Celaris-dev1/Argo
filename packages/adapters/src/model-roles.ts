@@ -31,7 +31,20 @@ export function deploymentModelRole(
   const provider = defaults.settings?.defaultModelProvider ?? defaults.deployment?.provider;
   const modelId =
     usableModelId(defaults.settings?.defaultModelId) ?? usableModelId(defaults.deployment?.model);
-  return { primary: provider && modelId ? { provider, modelId } : null, backups: [] };
+  if (!provider || !modelId) return { primary: null, backups: [] };
+  // The operator may name same-provider backups for the deployment default
+  // (PI_DEFAULT_BACKUP_MODELS, comma-separated). Listing the primary among
+  // them is harmless: it is dropped, so one list can serve deployments whose
+  // primaries differ. A member's own backups still win over these.
+  const backups = [
+    ...new Set(
+      (defaults.env?.PI_DEFAULT_BACKUP_MODELS ?? "")
+        .split(",")
+        .map((id) => usableModelId(id.trim()))
+        .filter((id): id is string => Boolean(id) && id !== modelId),
+    ),
+  ].map((backupId) => ({ provider, modelId: backupId }));
+  return { primary: { provider, modelId }, backups };
 }
 
 export type EffectiveModelRole = ModelRoleSettings & {
@@ -120,10 +133,21 @@ export function selectConfiguredModel(input: {
         provider: bot!.modelProvider!,
         id: usableModelId(bot!.modelId),
         credential: overrideCredential,
+        source: "override" as "override" | "main" | "deployment",
       }
     : useMain
-      ? { provider: main.provider, id: main.modelId, credential: main.credential }
-      : { provider: fallback?.provider, id: fallback?.modelId ?? null, credential: null };
+      ? {
+          provider: main.provider,
+          id: main.modelId,
+          credential: main.credential,
+          source: "main" as "override" | "main" | "deployment",
+        }
+      : {
+          provider: fallback?.provider,
+          id: fallback?.modelId ?? null,
+          credential: null,
+          source: "deployment" as "override" | "main" | "deployment",
+        };
   // The main model's effort belongs to that model, so an override of the same model keeps it.
   const mainThinking =
     main &&

@@ -26,6 +26,7 @@ const settingsScreens = new Set([
   "vault",
   "voice",
   "wallet",
+  "whats-new",
 ]);
 
 /** Registers the open settings sheet's close action; the returned function unregisters it. */

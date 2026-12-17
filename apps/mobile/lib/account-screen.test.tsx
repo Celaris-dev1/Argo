@@ -448,6 +448,7 @@ it.each([false, true])(
       const links = [
         "Artifacts",
         "Models",
+        "What's new",
         "Voice",
         "Approvals",
         "Vault",

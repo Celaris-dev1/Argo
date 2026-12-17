@@ -15,6 +15,13 @@ picks the provider and `PI_DEFAULT_MODEL` the model:
 
 Pick a vision-capable model so screenshot computer tools stay available.
 
+`PI_DEFAULT_BACKUP_MODELS` optionally names comma-separated backup model ids on the same
+provider for members running on the deployment default who saved no backups of their own. When
+the default model errors or produces no output within `MODEL_FIRST_OUTPUT_TIMEOUT_MS`, the run
+moves to the first backup instead of waiting. Listing the primary itself is harmless (it is
+dropped), so one list can serve deployments whose primaries differ. A member's own model choice
+and saved backups always win; backups are never added behind an explicit picker choice.
+
 A provider that authenticates from the host needs no key: for Amazon Bedrock with an ECS task,
 IRSA or EC2 instance role, opt in with `PI_DEFAULT_CREDENTIALS=host` and set
 `PI_DEFAULT_PROVIDER=amazon-bedrock`, `PI_DEFAULT_MODEL` and `AWS_REGION`. With an instance

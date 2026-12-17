@@ -10,6 +10,27 @@ export const MODEL_CONNECT_TIMEOUT_MS = 30_000;
  * and advance the configured fallback chain.
  */
 export const MODEL_STREAM_IDLE_TIMEOUT_MS = 180_000;
+/**
+ * How long a model may produce no thinking, text, or tool call before the
+ * run moves to its next configured backup. A queued or hung gateway holds
+ * the whole reply for the 120s header bound (and a non-streaming upstream
+ * shows nothing until it finishes), while a healthy first token lands in
+ * seconds. Four seconds keeps a warm reply inside a ten-second total
+ * (queue, setup, this bound, then the backup's own first token). Only
+ * armed when an untried backup exists, so a model with no
+ * backup keeps the full header and idle bounds.
+ */
+export const DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS = 4_000;
+
+/** Operators can widen the first-output bound for slow reasoning endpoints, or set 0 to disable it. */
+export function modelFirstOutputTimeoutMs(): number {
+  const value = process.env.MODEL_FIRST_OUTPUT_TIMEOUT_MS?.trim();
+  if (!value) return DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS;
+  const raw = Number(value);
+  return Number.isInteger(raw) && raw >= 0 && raw <= 120_000
+    ? raw
+    : DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS;
+}
 export const DEFAULT_MODEL_STREAM_MAX_RETRIES = 1;
 
 /** More retries extend the worst-case turn; the executor heartbeat renews its leases. */

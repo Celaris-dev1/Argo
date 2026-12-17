@@ -99,7 +99,11 @@ import { isHomeConflictError } from "./home-object-store.js";
 import { createMediaGenerationProvider } from "./media-generation-factory.js";
 import { loadAgentMemoryContext } from "./memory-context.js";
 import { HostedModelCreditsRequiredError } from "./model-credit-observer.js";
-import { resolveMemberMainModelWithBackups, selectConfiguredModel } from "./model-roles.js";
+import {
+  deploymentModelRole,
+  resolveMemberMainModelWithBackups,
+  selectConfiguredModel,
+} from "./model-roles.js";
 import {
   findConnectedModelCredential,
   PINNED_PROVIDER_NOT_CONNECTED,
@@ -855,10 +859,25 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         const modelAccessDenied = async () =>
           billingEnabled && !(await spaceHasModelAccess(deps.prisma, run.spaceId));
         const scripted = deps.runtime.describe().capabilities.scripted;
-        // Backups arrived with the main model in the context load above; the
-        // deployment fallback for "main" carries none of its own, so this is
-        // the same list a second role read would return, without the round trip.
-        const loadBackups = () => Promise.resolve(scripted ? [] : mainModel.backups);
+        // Backups arrived with the main model in the context load above, so
+        // this is the same list a second role read would return, without the
+        // round trip. A member who saved none but runs on the deployment
+        // default gets the operator's deployment backups instead, so a silent
+        // default model can still hand the run over. An explicit picker
+        // choice (bot override or the member's main model) and a pinned run
+        // keep exactly the backups they were given: none added.
+        const deploymentBackups =
+          selected.source === "deployment" && !run.modelPinned
+            ? deploymentModelRole("main", {
+                settings,
+                deployment: runDeployment,
+                env: process.env,
+              }).backups
+            : [];
+        const loadBackups = () =>
+          Promise.resolve(
+            scripted ? [] : mainModel.backups.length ? mainModel.backups : deploymentBackups,
+          );
         // Backups that could not start here are not offered again once the model runs.
         const backupsUnavailable = new Set<ModelRoleChoice>();
         // A main model with no connection, or whose provider refused its sign-in, runs on the
