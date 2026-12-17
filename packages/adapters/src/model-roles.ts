@@ -133,20 +133,20 @@ export function selectConfiguredModel(input: {
         provider: bot!.modelProvider!,
         id: usableModelId(bot!.modelId),
         credential: overrideCredential,
-        source: "override" as const,
+        source: "override" as "override" | "main" | "deployment",
       }
     : useMain
       ? {
           provider: main.provider,
           id: main.modelId,
           credential: main.credential,
-          source: "main" as const,
+          source: "main" as "override" | "main" | "deployment",
         }
       : {
           provider: fallback?.provider,
           id: fallback?.modelId ?? null,
           credential: null,
-          source: "deployment" as const,
+          source: "deployment" as "override" | "main" | "deployment",
         };
   // The main model's effort belongs to that model, so an override of the same model keeps it.
   const mainThinking =
