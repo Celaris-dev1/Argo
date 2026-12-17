@@ -263,6 +263,12 @@ describe("a main model that cannot start runs on the member's backup", () => {
     const { request } = await runTurn({ primaryConnected: false, deploymentDefault: true });
     expect(request?.model).toMatchObject({ provider: "local", id: "cerberus" });
     expect(request?.fallbackModels).toEqual([{ provider: "local", id: "qwen" }]);
+    // The deployment serves its own backup: resolving it must not demand a
+    // member connection behind it.
+    await expect(request?.resolveFallbackModel?.("local", "qwen")).resolves.toMatchObject({
+      provider: "local",
+      id: "qwen",
+    });
   });
 
   it("starts on the backup when the main model has no connection", async () => {
