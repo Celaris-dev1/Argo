@@ -714,6 +714,7 @@ export default function Account() {
             [
               { title: t("Artifacts"), href: "/artifacts" },
               { title: t("Models"), href: "/models" },
+              { title: t("What's new"), href: "/whats-new" },
               { title: t("Voice"), href: "/voice" },
             ] as const
           ).map(settingsLink)}
