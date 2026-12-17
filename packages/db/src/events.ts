@@ -1658,8 +1658,14 @@ export async function appendEvent(
   analytics?: ProductAnalytics,
 ): Promise<ProductEvent> {
   // Concurrent writers in one thread (group members, bot messages) can deadlock on the thread row.
+  // The thread lock is shared with snapshot reads that may hold it for seconds, and Prisma's 5s
+  // transaction default counts that wait: expiring here fails the whole run setup, which then
+  // retries from scratch. Match finalizeRun's bound so a slow lock wait still lands the event.
   const event = await withTransactionRetry(() =>
-    prisma.$transaction((tx: Prisma.TransactionClient) => appendEventInTransaction(tx, input)),
+    prisma.$transaction((tx: Prisma.TransactionClient) => appendEventInTransaction(tx, input), {
+      maxWait: 10_000,
+      timeout: 20_000,
+    }),
   );
   if (
     input.runId &&

@@ -5,6 +5,7 @@ import {
   deploymentModelRole,
   effectiveModelRole,
   resolveMemberMainModel,
+  resolveMemberMainModelWithBackups,
   selectConfiguredModel,
 } from "./model-roles.js";
 
@@ -344,5 +345,48 @@ describe("model roles", () => {
 
     expect(resolved).toMatchObject({ provider: "openai-compatible", modelId: "model-b" });
     expect(resolved?.credential?.id).toBe("b");
+  });
+
+  it("returns the saved backups from the same role read, with or without a primary", async () => {
+    const backupRow = {
+      role: "main",
+      position: 1,
+      provider: "backup-provider",
+      modelId: "backup-model",
+      thinkingLevel: null,
+    };
+    const deps = (rows: RoleRow[]) => ({
+      prisma: {
+        ...roleClient(rows),
+        userModelCredential: { findMany: vi.fn(async () => []) },
+        userModelPreference: { findMany: vi.fn(async () => []) },
+        secret: { findFirst: vi.fn(async () => null) },
+      } as unknown as PrismaClient,
+      secretStore: { load: async (plaintext: string) => plaintext },
+    });
+
+    const withPrimary = await resolveMemberMainModelWithBackups(
+      deps([
+        {
+          role: "main",
+          position: 0,
+          provider: "main-provider",
+          modelId: "main-model",
+          thinkingLevel: null,
+        },
+        backupRow,
+      ]),
+      scope,
+    );
+    expect(withPrimary.main).toMatchObject({ provider: "main-provider", modelId: "main-model" });
+    expect(withPrimary.backups).toEqual([
+      expect.objectContaining({ provider: "backup-provider", modelId: "backup-model" }),
+    ]);
+
+    const withoutPrimary = await resolveMemberMainModelWithBackups(deps([backupRow]), scope);
+    expect(withoutPrimary.main).toBeNull();
+    expect(withoutPrimary.backups).toEqual([
+      expect.objectContaining({ provider: "backup-provider", modelId: "backup-model" }),
+    ]);
   });
 });

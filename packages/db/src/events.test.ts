@@ -4690,6 +4690,12 @@ describe("appendEvent", () => {
       }),
     ).rejects.toThrow(RunHistoryWriteError);
     expect(transaction).toHaveBeenCalledTimes(1);
+    // A thread-lock wait must not expire the append at Prisma's 5s default and
+    // fail the run setup that issued it.
+    expect(transaction).toHaveBeenCalledWith(expect.any(Function), {
+      maxWait: 10_000,
+      timeout: 20_000,
+    });
   });
 
   it("lets a new active run write after the thread was cleared", async () => {
