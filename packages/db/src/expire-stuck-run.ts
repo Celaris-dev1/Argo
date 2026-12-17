@@ -18,10 +18,12 @@ import { withTransactionRetry } from "./transaction-retry.js";
 export interface ExpireStuckRunInput {
   runId: string;
   threadId: string;
-  status: StuckWorkStatus;
+  status: StuckWorkStatus | "leased" | "running";
   /** Episode clock. A newer claim or answer changes updatedAt and must win. */
   updatedAt: Date;
   now: Date;
+  /** Status line for non-stuck statuses (zombie reaping); defaults per status. */
+  message?: string;
 }
 
 export interface ExpireStuckRunResult {
@@ -55,11 +57,16 @@ export async function expireStuckRun(
   if (input.status === "waiting_takeover" && (await userHasTakeoverScreen(tx, input.runId))) {
     return null;
   }
+  const statusLine =
+    input.message ??
+    (input.status === "leased" || input.status === "running"
+      ? "Stopped. This run did not finish."
+      : stuckWorkStatusMessage(input.status));
   const cancelled = await tx.run.updateMany({
     where: { id: input.runId, status: input.status, updatedAt: current.updatedAt },
     data: {
       status: "cancelled",
-      error: stuckWorkStatusMessage(input.status),
+      error: statusLine,
       completedAt: input.now,
       leaseOwner: null,
       leaseExpiresAt: null,
@@ -95,7 +102,7 @@ export async function expireStuckRun(
     });
   }
 
-  const text = stuckWorkStatusMessage(input.status);
+  const text = statusLine;
   const blocks: MessageBlock[] = [{ kind: "meta", text }];
   const message = await createThreadMessageInTransaction(tx, {
     threadId: run.threadId,

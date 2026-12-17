@@ -106,10 +106,12 @@ describe("createJobReconciler", () => {
 
   it("restores a completed messaging run that was not durably mirrored", async () => {
     const prisma = fakePrisma();
-    vi.mocked(prisma.run.findMany)
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: "run-unmirrored" }] as never);
+    vi.mocked(prisma.run.findMany).mockImplementation((async (args: {
+      where?: { trigger?: string };
+    }) =>
+      args.where?.trigger === "messaging"
+        ? [{ id: "run-unmirrored" }]
+        : []) as unknown as typeof prisma.run.findMany);
     const { jobs, enqueue } = publisher();
 
     await createJobReconciler({ prisma, jobs }).reconcileOnce();
@@ -390,8 +392,10 @@ describe("createJobReconciler", () => {
     let runPage = 0;
     const runFindMany = vi.fn(async (args: { where?: Record<string, unknown> } = {}) => {
       if (args.where?.messagingMirroredAt === null) return [];
+      // Dead-shard and zombie scans bound by creation time; they find nothing here.
+      if (JSON.stringify(args?.where).includes("createdAt")) return [];
       // The stuck-work scan is the only run query that looks at takeover waits.
-      if (JSON.stringify(args.where).includes("waiting_takeover")) return [];
+      if (JSON.stringify(args?.where).includes("waiting_takeover")) return [];
       return runPages[runPage++] ?? [];
     });
     const routineFindMany = vi
@@ -426,7 +430,10 @@ describe("createJobReconciler", () => {
       "run:run-5",
       "routine:routine-5",
     ]);
-    expect(runFindMany.mock.calls[4]?.[0]).toMatchObject({
+    const cursorCall = runFindMany.mock.calls.find(([args]) =>
+      JSON.stringify(args?.where).includes('"gt":"2026-01-01T00:00:00.000Z"'),
+    );
+    expect(cursorCall?.[0]).toMatchObject({
       orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
       where: {
         AND: [
@@ -476,8 +483,9 @@ describe("createJobReconciler", () => {
     expect(new Set(enqueue.mock.calls.map(([job]) => job.replaceKey)).size).toBe(1_000);
     expect(findMany).toHaveBeenCalledTimes(10);
     expect(prisma.computer.findMany).toHaveBeenCalledOnce();
-    // Stuck-work, legacy-run, and unmirrored-messaging scans run once each.
-    expect(prisma.run.findMany).toHaveBeenCalledTimes(3);
+    // Zombie, stuck-work, legacy-run, and unmirrored scans run once each
+    // (the dead-shard scan needs shard config, absent in this fixture).
+    expect(prisma.run.findMany).toHaveBeenCalledTimes(4);
     expect(prisma.messagingOutbound.findFirst).toHaveBeenCalledOnce();
     expect(auxiliary).toHaveBeenCalledOnce();
   });
@@ -632,8 +640,7 @@ describe("createJobReconciler", () => {
     await reconciler.reconcileOnce();
     await reconciler.reconcileOnce();
 
-    expect(runFindMany).toHaveBeenNthCalledWith(
-      4,
+    expect(runFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
         where: {
