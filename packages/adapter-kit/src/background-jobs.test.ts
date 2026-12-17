@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  computerSleepJob,
   dispatchBackgroundJob,
   HISTORY_COMPACT_MAX_ATTEMPTS,
   historyCompactJob,
   historyCompactJobKey,
-  computerSleepJob,
   messagingDeliverJob,
   parseBackgroundJob,
   routineRetryJob,

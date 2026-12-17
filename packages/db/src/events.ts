@@ -2143,9 +2143,7 @@ export async function* followThreadEvents(
   cursor: number,
   realtime?: RealtimeFanout,
   signal?: AbortSignal,
-  catchUpMs = realtime?.describe().capabilities.push
-    ? PUSH_CATCH_UP_MS
-    : POLL_ONLY_CATCH_UP_MS,
+  catchUpMs = realtime?.describe().capabilities.push ? PUSH_CATCH_UP_MS : POLL_ONLY_CATCH_UP_MS,
 ): AsyncGenerator<ProductEvent> {
   let seq = cursor;
   const latch = new ChangeLatch();
