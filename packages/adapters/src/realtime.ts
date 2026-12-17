@@ -61,7 +61,9 @@ export class PostgresRealtimeFanout implements RealtimeFanout {
       id: "postgres",
       contractVersion: "1",
       adapterVersion: "0.2.0",
-      capabilities: { distributed: true, push: true },
+      // Publish-only (listen: false) never delivers another process's signal to local
+      // subscribers, so it must not claim push: consumers poll instead of waiting on it.
+      capabilities: { distributed: true, push: this.options.listen !== false },
     };
   }
 

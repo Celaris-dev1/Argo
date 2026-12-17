@@ -31,6 +31,7 @@ import { partialReplyClientNonce, RunHistoryWriteError } from "./messages.js";
 import { installSecurityEventStore } from "./security-events.js";
 
 class TestFanout implements RealtimeFanout {
+  constructor(private readonly push = true) {}
   subscriber: ((payload: string) => void) | undefined;
   unsubscribed = false;
 
@@ -39,7 +40,7 @@ class TestFanout implements RealtimeFanout {
       id: "test",
       contractVersion: "1",
       adapterVersion: "1",
-      capabilities: { distributed: false, push: true },
+      capabilities: { distributed: false, push: this.push },
     };
   }
 
@@ -535,6 +536,24 @@ describe("followThreadEvents", () => {
     abort.abort();
     await stream.return(undefined);
     expect(fanout.unsubscribed).toBe(true);
+  });
+
+  it("polls at the poll-only cadence when the fanout cannot push", async () => {
+    // Publish-only fanout (ARGO_REALTIME_LISTEN=false): no signal ever arrives,
+    // so the default catch-up must be the 400ms poll, not the push safety net.
+    const fanout = new TestFanout(false);
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([event(0)]);
+    const prisma = { event: { findMany } } as unknown as PrismaClient;
+    const abort = new AbortController();
+    const started = Date.now();
+    const stream = followThreadEvents(prisma, "thread-1", -1, fanout, abort.signal);
+    await expect(stream.next()).resolves.toMatchObject({ value: { seq: 0 }, done: false });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    abort.abort();
+    await stream.return(undefined);
   });
 
   it("periodically catches up when a signal is missed", async () => {

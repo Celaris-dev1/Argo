@@ -320,7 +320,7 @@ describe("reserved Graphile workloads", () => {
     const host = createReservedGraphileJobWorkerHost({} as Pool, { concurrency: 4 });
     await host.start(handlers());
     const configurations = run.mock.calls.map(([options]) => options);
-    expect(configurations.map(({ concurrency }) => concurrency)).toEqual([4, 1, 100]);
+    expect(configurations.map(({ concurrency }) => concurrency)).toEqual([4, 1, 16]);
     // The worker's own shutdown hands back runs first; Graphile must not kill the process.
     expect(configurations.map(({ noHandleSignals }) => noHandleSignals)).toEqual([
       true,

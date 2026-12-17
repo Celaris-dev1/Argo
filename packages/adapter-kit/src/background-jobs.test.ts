@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  computerSleepJob,
   dispatchBackgroundJob,
   HISTORY_COMPACT_MAX_ATTEMPTS,
   historyCompactJob,
@@ -97,6 +98,13 @@ describe("background job contracts", () => {
         leaseId: "",
       }),
     ).toThrow();
+  });
+});
+
+describe("computerSleepJob", () => {
+  it("runs ordinary idle sleeps behind other maintenance, rebalance ahead", () => {
+    expect(computerSleepJob("computer-1", new Date(0)).priority).toBe(10);
+    expect(computerSleepJob("computer-1", new Date(0), "g").priority).toBe(-10);
   });
 });
 
