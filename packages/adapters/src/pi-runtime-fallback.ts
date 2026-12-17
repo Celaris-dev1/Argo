@@ -262,6 +262,7 @@ function fallbackSeesImages(candidate: RuntimeModelTarget): boolean {
 
 function fallbackIncompatibility(
   candidate: RuntimeModelTarget,
+  currentContextWindow: number,
   context: TranscriptContext,
   options: ModelsSimpleStreamOptions | undefined,
   tools: readonly ConnectorTool[],
@@ -290,7 +291,14 @@ function fallbackIncompatibility(
   // small input-relative margin, not a fixed 4096 tokens that would exclude
   // otherwise usable small-context models on short turns.
   const contextSafetyMargin = Math.max(256, Math.ceil(inputTokens * 0.1));
-  if (candidate.model.contextWindow <= inputTokens + outputTokens + contextSafetyMargin)
+  // A backup whose window is at least the current model's can take the
+  // context the current model was already sent; only a smaller window is
+  // a reason to skip it. Estimates run over the real prompt often enough
+  // that equal-window deployment backups were skipped on ordinary turns.
+  if (
+    candidate.model.contextWindow < currentContextWindow &&
+    candidate.model.contextWindow <= inputTokens + outputTokens + contextSafetyMargin
+  )
     return "Conversation exceeds the backup model's context limit.";
   const imageCount = contextImageCount(context);
   if (
@@ -436,6 +444,7 @@ export function fallbackAwareModelStream(
         };
         const incompatibility = fallbackIncompatibility(
           candidate,
+          current.model.contextWindow,
           requestContext(true),
           options,
           state.request.tools,
