@@ -96,6 +96,33 @@ describe("integration provider settings", () => {
     }
     expect(f.factory).not.toHaveBeenCalled();
   });
+  it("skips provider resolution on discovery when the run has no connection for it", async () => {
+    const f = fixture();
+    await f.settings.save({ provider: "composio", apiKey: "fake-key" }, context);
+    const provider = f.settings.providers().find((entry) => entry.describe().id === "composio")!;
+    f.prisma.integrationProviderConfig.findUnique.mockClear();
+
+    const noConnections = { ...context, connectedConnections: [] };
+    await expect(provider.discoverTools(noConnections)).resolves.toEqual([]);
+    const otherProvider = {
+      ...context,
+      connectedConnections: [
+        { id: "1", connectorId: "pipedream", externalId: "slack", displayName: "Slack" },
+      ],
+    };
+    await expect(provider.discoverTools(otherProvider)).resolves.toEqual([]);
+    expect(f.prisma.integrationProviderConfig.findUnique).not.toHaveBeenCalled();
+    expect(f.adapter.discoverTools).not.toHaveBeenCalled();
+
+    const ownConnection = {
+      ...context,
+      connectedConnections: [
+        { id: "1", connectorId: "composio", externalId: "slack", displayName: "Slack" },
+      ],
+    };
+    await expect(provider.discoverTools(ownConnection)).resolves.toEqual([]);
+    expect(f.adapter.discoverTools).toHaveBeenCalledWith(ownConnection);
+  });
   it("propagates configured provider resolution errors", async () => {
     const f = fixture();
     const error = new Error("Tool access denied");

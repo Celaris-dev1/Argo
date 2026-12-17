@@ -5,6 +5,7 @@ import {
   deploymentModelRole,
   effectiveModelRole,
   resolveMemberMainModel,
+  resolveMemberMainModelWithBackups,
   selectConfiguredModel,
 } from "./model-roles.js";
 
@@ -75,6 +76,7 @@ describe("configured model selection", () => {
         provider: "bot-provider",
         id: "bot-model",
         credential: overrideCredential,
+        source: "override",
         thinkingLevel: "high",
       },
     },
@@ -85,6 +87,7 @@ describe("configured model selection", () => {
         provider: "space-provider",
         id: "space-model",
         credential: spaceCredential,
+        source: "main",
         thinkingLevel: null,
       },
     },
@@ -95,6 +98,7 @@ describe("configured model selection", () => {
         provider: "space-provider",
         id: "space-model",
         credential: spaceCredential,
+        source: "main",
         thinkingLevel: "high",
       },
     },
@@ -105,6 +109,7 @@ describe("configured model selection", () => {
         provider: "space-provider",
         id: "space-model",
         credential: spaceCredential,
+        source: "main",
         thinkingLevel: "high",
       },
     },
@@ -115,6 +120,7 @@ describe("configured model selection", () => {
         provider: "settings-provider",
         id: "settings-model",
         credential: null,
+        source: "deployment",
         thinkingLevel: null,
       },
     },
@@ -125,13 +131,20 @@ describe("configured model selection", () => {
         provider: "deployment-provider",
         id: "deployment-model",
         credential: null,
+        source: "deployment",
         thinkingLevel: null,
       },
     },
     {
       name: "leaves missing configuration for the caller's runtime fallback or failure path",
       input: { main: null, defaults: {} },
-      expected: { provider: undefined, id: null, credential: null, thinkingLevel: null },
+      expected: {
+        provider: undefined,
+        id: null,
+        credential: null,
+        source: "deployment",
+        thinkingLevel: null,
+      },
     },
     {
       name: "falls back to the deployment when the main model's connection is gone",
@@ -140,6 +153,7 @@ describe("configured model selection", () => {
         provider: "settings-provider",
         id: "settings-model",
         credential: null,
+        source: "deployment",
         thinkingLevel: null,
       },
     },
@@ -153,6 +167,7 @@ describe("configured model selection", () => {
         provider: "deployment-provider",
         id: "managed-model",
         credential: null,
+        source: "main",
         thinkingLevel: null,
       },
     },
@@ -163,6 +178,7 @@ describe("configured model selection", () => {
         provider: "space-provider",
         id: "space-model",
         credential: spaceCredential,
+        source: "main",
         thinkingLevel: "low",
       },
     },
@@ -176,6 +192,7 @@ describe("configured model selection", () => {
         provider: "space-provider",
         id: "space-model",
         credential: spaceCredential,
+        source: "main",
         thinkingLevel: "high",
       },
     },
@@ -190,6 +207,7 @@ describe("configured model selection", () => {
         provider: "bot-provider",
         id: "other-model",
         credential: overrideCredential,
+        source: "override",
         thinkingLevel: null,
       },
     },
@@ -204,6 +222,7 @@ describe("configured model selection", () => {
         provider: "space-provider",
         id: "space-model",
         credential: spaceCredential,
+        source: "override",
         thinkingLevel: "xhigh",
       },
     },
@@ -223,6 +242,39 @@ describe("model roles", () => {
         env: { ARGO_AUTO_REVIEW_PROVIDER: "local-provider", ARGO_AUTO_REVIEW_MODEL: "judge" },
       }),
     ).toEqual({ primary: { provider: "local-provider", modelId: "judge" }, backups: [] });
+  });
+
+  it("names same-provider deployment backups, dropping the primary and duplicates", () => {
+    expect(
+      deploymentModelRole("main", {
+        deployment: { provider: "local", model: "cerberus" },
+        env: { PI_DEFAULT_BACKUP_MODELS: " qwen , cerberus, qwen, null, " },
+      }),
+    ).toEqual({
+      primary: { provider: "local", modelId: "cerberus" },
+      backups: [{ provider: "local", modelId: "qwen" }],
+    });
+    // The same list behind the other primary yields the mirror backup.
+    expect(
+      deploymentModelRole("main", {
+        deployment: { provider: "local", model: "qwen" },
+        env: { PI_DEFAULT_BACKUP_MODELS: "qwen,cerberus" },
+      }).backups,
+    ).toEqual([{ provider: "local", modelId: "cerberus" }]);
+    // No primary, no backups; approval never takes them.
+    expect(deploymentModelRole("main", { env: { PI_DEFAULT_BACKUP_MODELS: "qwen" } })).toEqual({
+      primary: null,
+      backups: [],
+    });
+    expect(
+      deploymentModelRole("approval", {
+        env: {
+          ARGO_AUTO_REVIEW_PROVIDER: "local",
+          ARGO_AUTO_REVIEW_MODEL: "judge",
+          PI_DEFAULT_BACKUP_MODELS: "qwen",
+        },
+      }).backups,
+    ).toEqual([]);
   });
 
   it("uses the deployment's defaults for a member who chose nothing", async () => {
@@ -344,5 +396,48 @@ describe("model roles", () => {
 
     expect(resolved).toMatchObject({ provider: "openai-compatible", modelId: "model-b" });
     expect(resolved?.credential?.id).toBe("b");
+  });
+
+  it("returns the saved backups from the same role read, with or without a primary", async () => {
+    const backupRow = {
+      role: "main",
+      position: 1,
+      provider: "backup-provider",
+      modelId: "backup-model",
+      thinkingLevel: null,
+    };
+    const deps = (rows: RoleRow[]) => ({
+      prisma: {
+        ...roleClient(rows),
+        userModelCredential: { findMany: vi.fn(async () => []) },
+        userModelPreference: { findMany: vi.fn(async () => []) },
+        secret: { findFirst: vi.fn(async () => null) },
+      } as unknown as PrismaClient,
+      secretStore: { load: async (plaintext: string) => plaintext },
+    });
+
+    const withPrimary = await resolveMemberMainModelWithBackups(
+      deps([
+        {
+          role: "main",
+          position: 0,
+          provider: "main-provider",
+          modelId: "main-model",
+          thinkingLevel: null,
+        },
+        backupRow,
+      ]),
+      scope,
+    );
+    expect(withPrimary.main).toMatchObject({ provider: "main-provider", modelId: "main-model" });
+    expect(withPrimary.backups).toEqual([
+      expect.objectContaining({ provider: "backup-provider", modelId: "backup-model" }),
+    ]);
+
+    const withoutPrimary = await resolveMemberMainModelWithBackups(deps([backupRow]), scope);
+    expect(withoutPrimary.main).toBeNull();
+    expect(withoutPrimary.backups).toEqual([
+      expect.objectContaining({ provider: "backup-provider", modelId: "backup-model" }),
+    ]);
   });
 });

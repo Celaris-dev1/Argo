@@ -31,7 +31,20 @@ export function deploymentModelRole(
   const provider = defaults.settings?.defaultModelProvider ?? defaults.deployment?.provider;
   const modelId =
     usableModelId(defaults.settings?.defaultModelId) ?? usableModelId(defaults.deployment?.model);
-  return { primary: provider && modelId ? { provider, modelId } : null, backups: [] };
+  if (!provider || !modelId) return { primary: null, backups: [] };
+  // The operator may name same-provider backups for the deployment default
+  // (PI_DEFAULT_BACKUP_MODELS, comma-separated). Listing the primary among
+  // them is harmless: it is dropped, so one list can serve deployments whose
+  // primaries differ. A member's own backups still win over these.
+  const backups = [
+    ...new Set(
+      (defaults.env?.PI_DEFAULT_BACKUP_MODELS ?? "")
+        .split(",")
+        .map((id) => usableModelId(id.trim()))
+        .filter((id): id is string => Boolean(id) && id !== modelId),
+    ),
+  ].map((backupId) => ({ provider, modelId: backupId }));
+  return { primary: { provider, modelId }, backups };
 }
 
 export type EffectiveModelRole = ModelRoleSettings & {
@@ -70,8 +83,22 @@ export async function resolveMemberMainModel(
   deps: { prisma: PrismaClient; secretStore: Pick<SecretStore, "load"> },
   scope: { userId: string; spaceId: string },
 ): Promise<MemberMainModel | null> {
-  const { primary } = await appliedModelRole(deps.prisma, scope, "main");
-  if (!primary) return null;
+  return (await resolveMemberMainModelWithBackups(deps, scope)).main;
+}
+
+/**
+ * The member's main model plus the backups saved behind it, from the one role
+ * read. A run resolves both before the model opens; reading the role again
+ * later just for the backups is a second serial lookup on the setup path.
+ * Backups survive a missing primary, matching effectiveModelRole for "main",
+ * whose deployment fallback carries no backups of its own.
+ */
+export async function resolveMemberMainModelWithBackups(
+  deps: { prisma: PrismaClient; secretStore: Pick<SecretStore, "load"> },
+  scope: { userId: string; spaceId: string },
+): Promise<{ main: MemberMainModel | null; backups: ModelRoleChoice[] }> {
+  const { primary, backups } = await appliedModelRole(deps.prisma, scope, "main");
+  if (!primary) return { main: null, backups };
   const credential = await findConnectedModelCredential(
     deps.prisma,
     deps.secretStore,
@@ -80,7 +107,7 @@ export async function resolveMemberMainModel(
     primary.modelId,
     { credentialId: primary.credentialId },
   );
-  return { ...primary, credential };
+  return { main: { ...primary, credential }, backups };
 }
 
 /** Select configuration without loading secrets or applying a runtime-specific fallback. */
@@ -106,10 +133,21 @@ export function selectConfiguredModel(input: {
         provider: bot!.modelProvider!,
         id: usableModelId(bot!.modelId),
         credential: overrideCredential,
+        source: "override" as const,
       }
     : useMain
-      ? { provider: main.provider, id: main.modelId, credential: main.credential }
-      : { provider: fallback?.provider, id: fallback?.modelId ?? null, credential: null };
+      ? {
+          provider: main.provider,
+          id: main.modelId,
+          credential: main.credential,
+          source: "main" as const,
+        }
+      : {
+          provider: fallback?.provider,
+          id: fallback?.modelId ?? null,
+          credential: null,
+          source: "deployment" as const,
+        };
   // The main model's effort belongs to that model, so an override of the same model keeps it.
   const mainThinking =
     main &&
