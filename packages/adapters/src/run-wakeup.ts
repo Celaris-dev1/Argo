@@ -16,6 +16,15 @@ import { findRunRecoveryBlockers } from "./run-recovery.js";
 import { ownsComputerShard, resolveShardConfig, shardRunTopic } from "./shard.js";
 
 const RUN_READY_TOPIC = "runs:ready";
+/**
+ * Cross-shard handoff has no realtime listener while the database connection
+ * budget is full, so this scan is the dispatch path for chat runs: 5s here
+ * was up to 5s of queue wait. Interactive work scans fast; routine/reaction
+ * work (which also has its own wakeup jobs) scans every few ticks so total
+ * scan queries stay near the old rate.
+ */
+export const RUN_SCAN_INTERVAL_MS = 1_500;
+export const RUN_BACKGROUND_SCAN_EVERY_TICKS = 4;
 const INTERACTIVE_QUEUE_WARNING_MS = 30_000;
 const RESUMABLE = ["queued", "waiting_input", "waiting_takeover"];
 
@@ -196,6 +205,8 @@ export class RunWorkerHost implements JobWorkerHost {
   private scanning: Promise<void> | undefined;
   private scanAgain = false;
   private wakeRequested = false;
+  private backgroundDue = true;
+  private ticksSinceBackground = 0;
   private readonly cursors: Record<
     "interactive" | "background",
     { createdAt: Date; id: string } | undefined
@@ -224,6 +235,8 @@ export class RunWorkerHost implements JobWorkerHost {
     this.nextQueueCheckAt = 0;
     this.queueDelayed = false;
     this.wakeRequested = false;
+    this.backgroundDue = true;
+    this.ticksSinceBackground = 0;
     this.starter.attach(handlers);
     this.eventLoopDelay.enable();
     try {
@@ -238,7 +251,10 @@ export class RunWorkerHost implements JobWorkerHost {
       this.eventLoopDelay.disable();
       throw error;
     }
-    this.timer = setInterval(() => this.wake(), this.options.intervalMs ?? 5_000);
+    this.timer = setInterval(
+      () => this.wake(false),
+      this.options.intervalMs ?? RUN_SCAN_INTERVAL_MS,
+    );
     this.timer.unref?.();
     this.wake();
   }
@@ -252,11 +268,17 @@ export class RunWorkerHost implements JobWorkerHost {
     await this.scanning;
   }
 
-  private wake(): void {
+  private wake(external = true): void {
     if (this.stopping) return;
     this.checkQueueAge();
     this.scanAgain = true;
     this.wakeRequested = true;
+    if (external) {
+      this.backgroundDue = true;
+    } else {
+      this.ticksSinceBackground += 1;
+      if (this.ticksSinceBackground >= RUN_BACKGROUND_SCAN_EVERY_TICKS) this.backgroundDue = true;
+    }
     if (this.scanning) return;
     this.scanning = runAsSystem("run recovery scan", async () => {
       try {
@@ -355,8 +377,15 @@ export class RunWorkerHost implements JobWorkerHost {
       this.wakeRequested = false;
     }
     if (!this.laneDone.interactive) await this.scanLane("interactive");
-    if (!this.stopping && !this.laneDone.background) await this.scanLane("background");
-    if (this.laneDone.interactive && this.laneDone.background) {
+    const backgroundWanted = this.backgroundDue || this.cursors.background !== undefined;
+    if (!this.stopping && backgroundWanted && !this.laneDone.background) {
+      await this.scanLane("background");
+      if (this.laneDone.background) {
+        this.backgroundDue = false;
+        this.ticksSinceBackground = 0;
+      }
+    }
+    if (this.laneDone.interactive && (this.laneDone.background || !backgroundWanted)) {
       this.laneDone.interactive = false;
       this.laneDone.background = false;
     } else this.scanAgain = true;

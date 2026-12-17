@@ -10,8 +10,9 @@ import type { PoolClient } from "pg";
 import { returnBotMessageOutcome } from "./bot-messages.js";
 import { reconcileCallRequests } from "./call-request.js";
 import { scheduleComputerControlExpiry } from "./computer-control.js";
+import { reconcileDeadShardRuns } from "./dead-shard-reaper.js";
 import { findRunRecoveryBlockers } from "./run-recovery.js";
-import { reconcileStuckWork } from "./stuck-work.js";
+import { reconcileStuckWork, reconcileZombieRuns } from "./stuck-work.js";
 import { isLoopGuardStopText } from "./tool-loop.js";
 import { isUserProgressClientNonce } from "./user-progress.js";
 
@@ -153,6 +154,15 @@ export function createJobReconciler(
         [
           () => reconcileCallRequests(deps),
           () => reconcileComputerRuns(deps.prisma),
+          () => reconcileDeadShardRuns({ prisma: deps.prisma, now: new Date(), batchSize }),
+          () =>
+            reconcileZombieRuns({
+              prisma: deps.prisma,
+              jobs: deps.jobs,
+              events: deps.events,
+              now: new Date(),
+              batchSize,
+            }),
           deps.reconcileCloudAgents,
           deps.reconcilePurchases,
           deps.reconcileModelCredits,

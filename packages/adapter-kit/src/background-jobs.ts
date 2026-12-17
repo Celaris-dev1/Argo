@@ -125,6 +125,13 @@ export function routineRetryJob(runId: string, availableAt: Date): BackgroundJob
   };
 }
 
+/**
+ * A checkpoint that keeps failing must not retry for a day: the idle sweeper
+ * queues a fresh check for every running computer, so a few attempts ride out
+ * transient failures and the sweeper owns the long tail.
+ */
+export const COMPUTER_SLEEP_MAX_ATTEMPTS = 5;
+
 export function computerSleepJob(
   computerId: string,
   availableAt: Date,
@@ -135,6 +142,7 @@ export function computerSleepJob(
     payload: rebalanceTo ? { computerId, rebalanceTo } : { computerId },
     availableAt,
     replaceKey: computerSleepJobKey(computerId),
+    maxAttempts: COMPUTER_SLEEP_MAX_ATTEMPTS,
     // Rebalance sleeps jump the idle-check backlog, which can hold thousands
     // of due checks for computers that are no longer running.
     ...(rebalanceTo ? { priority: -10 } : {}),
