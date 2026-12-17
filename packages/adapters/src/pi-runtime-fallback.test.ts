@@ -3357,6 +3357,22 @@ describe("Pi runtime first-output watchdog", () => {
     expect(await outcome).toContainEqual({ type: "text", text: "Backup answer." });
   });
 
+  it("moves to an equal-window backup even when the estimate exceeds it", async () => {
+    vi.useFakeTimers();
+    const localBackup = model("local", "qwen", primary.contextWindow);
+    providerState.models.set("local/qwen", localBackup as unknown as Record<string, unknown>);
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? hungStream(target)
+        : stream(target, message(target, [{ type: "text", text: "Backup answer." }], "stop")),
+    );
+    const input = request([{ provider: "local", id: "qwen" }]);
+    input.instructions = "context ".repeat(30_000);
+    const outcome = run(input);
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS);
+    expect(await outcome).toContainEqual({ type: "text", text: "Backup answer." });
+  });
+
   it("does not switch once the primary is thinking", async () => {
     vi.useFakeTimers();
     const primaryStream = new AssistantMessageEventStream();
