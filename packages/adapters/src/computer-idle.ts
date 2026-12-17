@@ -1049,9 +1049,10 @@ export function sleepDeferReason(error: unknown): string | undefined {
 
 /**
  * Target shards for this host's excess running computers, least-loaded first,
- * or empty when this host is at or under its fair share. A host only
- * rebalances once it holds more than four computers and more than one above
- * the least-loaded shard, so small counts do not churn.
+ * or empty when this host is at or under its fair share. Rebalancing runs
+ * whenever a host is above fair share and more than one above the
+ * least-loaded shard, so running counts converge to within one of each
+ * other instead of tolerating a pile-up at small counts.
  */
 export function rebalanceTargets(
   loads: Map<string, number>,
@@ -1070,7 +1071,7 @@ export function rebalanceTargets(
   const least = Math.min(
     ...pool.filter((shard) => shard !== config.shard).map((shard) => loads.get(shard) ?? 0),
   );
-  if (own <= 4 || own <= fair || own <= least + 1) return [];
+  if (own <= fair || own <= least + 1) return [];
   const virtual = new Map(loads);
   const targets: string[] = [];
   for (let excess = own - fair; excess > 0; excess--) {
@@ -1139,9 +1140,15 @@ export function createIdleComputerSweeper(
     // The job's shard flag routes each sleep to the owning host's worker.
     const rebalance = new Map<string, string>();
     if (shardConfig && shardConfig.shards.length > 1) {
-      const loads = await shardLoads(deps.prisma, shardConfig);
-      for (const shard of shardConfig.shards) {
-        const targets = rebalanceTargets(loads, { shard, shards: shardConfig.shards });
+      const loads = await shardLoads(deps.prisma, shardConfig, new Date(), {
+        runningOnly: true,
+      });
+      for (const shard of shardConfig.assignment.assignShards) {
+        const targets = rebalanceTargets(loads, {
+          shard,
+          shards: shardConfig.shards,
+          assignment: shardConfig.assignment,
+        });
         if (targets.length === 0) continue;
         const candidates = await deps.prisma.computer.findMany({
           where: {

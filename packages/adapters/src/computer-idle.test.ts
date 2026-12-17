@@ -845,7 +845,7 @@ describe("sandbox idle", () => {
     expect(counts.get("n")).toBe(5);
     expect(counts.get("k")).toBe(4);
     expect(counts.get("p")).toBe(2);
-    // Balanced and small loads do not churn.
+    // Balanced loads (within one of each other) do not churn.
     expect(
       rebalanceTargets(
         new Map([
@@ -857,6 +857,8 @@ describe("sandbox idle", () => {
         config,
       ),
     ).toEqual([]);
+    // Small counts still converge to within one: 4/0/0/0 sheds its excess
+    // over fair share (1) to each empty shard once.
     expect(
       rebalanceTargets(
         new Map([
@@ -867,7 +869,19 @@ describe("sandbox idle", () => {
         ]),
         config,
       ),
-    ).toEqual([]);
+    ).toEqual(["k", "n", "p"]);
+    // 14 against 8/8/8 sheds down to fair share.
+    expect(
+      rebalanceTargets(
+        new Map([
+          ["i", 14],
+          ["k", 8],
+          ["n", 8],
+          ["p", 8],
+        ]),
+        config,
+      ),
+    ).toHaveLength(4);
   });
 
   it("stops a computer whose sandbox is gone instead of retrying the checkpoint", async () => {
