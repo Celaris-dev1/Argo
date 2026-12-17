@@ -3367,7 +3367,7 @@ describe("Pi runtime first-output watchdog", () => {
         : stream(target, message(target, [{ type: "text", text: "Backup answer." }], "stop")),
     );
     const input = request([{ provider: "local", id: "qwen" }]);
-    input.instructions = "context ".repeat(30_000);
+    input.instructions = "context ".repeat(13_500);
     const outcome = run(input);
     await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS);
     expect(await outcome).toContainEqual({ type: "text", text: "Backup answer." });
