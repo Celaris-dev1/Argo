@@ -1,6 +1,7 @@
 export const JA_MESSAGES: Record<string, string> = {
   "What's new": "新着情報",
-  "Everything Argo and Argonaut shipped, newest first.": "ArgoとArgonautのリリースすべて、新しい順。",
+  "Everything Argo and Argonaut shipped, newest first.":
+    "ArgoとArgonautのリリースすべて、新しい順。",
   "Full history at argoai.top/changelog": "全履歴は argoai.top/changelog",
   "Terms of Use": "利用規約",
   "I'm 18 or older and agree to the Terms of Use.": "18歳以上であり、利用規約に同意します。",
