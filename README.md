@@ -23,14 +23,14 @@ or connect the desktop and mobile apps to your own server. Argo is in beta.
 **[→ Try Argo free at argoai.top](https://argoai.top)** — Scout is **$0**, no card and no
 API key required:
 
-- **3M uncensored tokens/day** included
+- **Qwen 20M + AETHOS 20M uncensored tokens/day** included
 - **GPT-6.1 Sol free**
-- **GPT-6.3 Astra free — 1M tokens/day on Scout**
+- **GPT-6.3 Astra free — 10M tokens/day on Scout**
 - A hosted computer for your bot, included
 
-Need more? **Navigator is $15/mo** and **Desktop is $35/mo**. Prefer the terminal?
-[Argonaut](https://argoai.top/argonaut), Argo's coding agent, includes **5M tokens/day**
-on the free plan — one account covers both.
+Need more? **Navigator is $7.50/mo** (50M uncensored tokens/day) and **Desktop is $17.50/mo**. Prefer the terminal?
+[Argonaut](https://argoai.top/argonaut), Argo's coding agent, is free with no login — Qwen 10M tokens/day,
+GPT-6.3 Astra 5M/day — one account covers both.
 
 [Compare Argo](https://argoai.top/compare) ·
 [Security](https://argoai.top/security) ·
@@ -59,11 +59,11 @@ you to bring a paid model subscription.
 |  | **Argo** | Grok Bot | OpenBot (openbot.run) | MausBot | Rakazo |
 |---|---|---|---|---|---|
 | Free hosted tier, models included | **Yes — Scout, $0, no card** | No | No (local app is free) | No (local app is free) | No |
-| Models | **Included** — 3M uncensored tokens/day, GPT-6.1 Sol free, GPT-6.3 Astra 1M/day on Scout | Included (Grok) | Bring your own subscription | Bring your own subscription | Bring your own subscription |
-| Hosted price to start | **$0** (Navigator $15/mo, Desktop $35/mo) | $30+/mo (bundled subscription) | €20–€100/mo hosted servers | Paid cloud/team plans | $15/mo Standard |
+| Models | **Included** — Qwen 20M + AETHOS 20M uncensored tokens/day, GPT-6.1 Sol free, GPT-6.3 Astra 10M/day on Scout | Included (Grok) | Bring your own subscription | Bring your own subscription | Bring your own subscription |
+| Hosted price to start | **$0** (Navigator $7.50/mo, Desktop $17.50/mo) | $30+/mo (bundled subscription) | €20–€100/mo hosted servers | Paid cloud/team plans | $15/mo Standard |
 | Open source / self-host | **Yes — Apache-2.0, Docker** | No | Yes, local-first | Yes, local-first | Public GitHub repo, hosted-first |
 
-*Public pricing/offers as of 13 Dec 2026; competitors change plans often — see
+*Public pricing/offers as of 17 Dec 2026; competitors change plans often — see
 [argoai.top/compare](https://argoai.top/compare) for the current breakdown. Local-first
 tools like OpenBot and MausBot are a better fit if you want everything on your own
 machine and already pay for a model subscription; Argo is for when you want a hosted
