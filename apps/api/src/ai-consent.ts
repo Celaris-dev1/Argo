@@ -158,7 +158,13 @@ export async function aiConsentStatus(
           ? await findModelCredentialById(deps.prisma, actor, choice.credentialId)
           : await findModelCredential(deps.prisma, actor, choice.provider, choice.modelId);
         return credential
-          ? { provider: choice.provider, id: choice.modelId, credential, source: "main" as const, thinkingLevel: null }
+          ? {
+              provider: choice.provider,
+              id: choice.modelId,
+              credential,
+              source: "main" as const,
+              thinkingLevel: null,
+            }
           : null;
       }),
     );
