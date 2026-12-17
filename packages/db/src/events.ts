@@ -67,7 +67,9 @@ export class AnswerTooLongError extends Error {
 }
 
 const EVENT_BATCH_SIZE = 200;
-const PUSH_CATCH_UP_MS = 30_000;
+// Safety net only when push really delivers; a missed signal must not hold a reply
+// for half a minute. Without push (publish-only fanout) this poll IS the delivery path.
+const PUSH_CATCH_UP_MS = 10_000;
 const POLL_ONLY_CATCH_UP_MS = 400;
 
 export interface AppendEventInput {
@@ -2141,7 +2143,9 @@ export async function* followThreadEvents(
   cursor: number,
   realtime?: RealtimeFanout,
   signal?: AbortSignal,
-  catchUpMs = realtime ? PUSH_CATCH_UP_MS : POLL_ONLY_CATCH_UP_MS,
+  catchUpMs = realtime?.describe().capabilities.push
+    ? PUSH_CATCH_UP_MS
+    : POLL_ONLY_CATCH_UP_MS,
 ): AsyncGenerator<ProductEvent> {
   let seq = cursor;
   const latch = new ChangeLatch();

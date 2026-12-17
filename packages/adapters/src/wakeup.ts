@@ -366,7 +366,11 @@ export class GraphileJobWorkerHost implements JobWorkerHost {
  * is due. A slow job only occupies its own slot; per-entity safety comes from job keys
  * and row claims, never from running jobs one at a time.
  */
-const MAINTENANCE_JOB_CONCURRENCY = 100;
+// Bounded well under the old 100: every maintenance handler queries through the
+// same small worker pool interactive run setup uses, so a hundred concurrent
+// sleep/checkpoint jobs queue pool checkouts ahead of a chat reply. Sixteen
+// still overlaps network-bound checkpoint work many times over.
+const MAINTENANCE_JOB_CONCURRENCY = 16;
 const MAINTENANCE_LOCAL_QUEUE_SIZE = 10;
 
 /** Long agent turns cannot occupy the capacity reserved for other workloads. */

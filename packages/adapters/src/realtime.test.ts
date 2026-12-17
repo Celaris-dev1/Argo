@@ -148,6 +148,19 @@ describe("PostgresRealtimeFanout", () => {
     expect(client.ended).toBe(true);
   });
 
+  it("does not claim push when publish-only", async () => {
+    const publishOnly = new PostgresRealtimeFanout({
+      connectionString: "postgres://unused",
+      publisher: { query: async () => undefined },
+      listen: false,
+    });
+    expect(publishOnly.describe().capabilities.push).toBe(false);
+    const { realtime } = setup();
+    expect(realtime.describe().capabilities.push).toBe(true);
+    await publishOnly.close();
+    await realtime.close();
+  });
+
   it("isolates subscriber errors and supports idempotent unsubscribe", async () => {
     const { realtime, clients } = setup();
     const healthy = vi.fn();

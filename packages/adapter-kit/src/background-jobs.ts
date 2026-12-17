@@ -144,8 +144,10 @@ export function computerSleepJob(
     replaceKey: computerSleepJobKey(computerId),
     maxAttempts: COMPUTER_SLEEP_MAX_ATTEMPTS,
     // Rebalance sleeps jump the idle-check backlog, which can hold thousands
-    // of due checks for computers that are no longer running.
-    ...(rebalanceTo ? { priority: -10 } : {}),
+    // of due checks for computers that are no longer running. Ordinary idle
+    // sleeps go last: checkpointing a computer nobody is waiting on must not
+    // take maintenance slots or pool checkouts ahead of due routine/message work.
+    priority: rebalanceTo ? -10 : 10,
   };
 }
 
