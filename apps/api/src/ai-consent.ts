@@ -148,6 +148,7 @@ export async function aiConsentStatus(
           defaultModel: preference.modelId,
           thinkingLevel: preference.thinkingLevel,
         },
+        source: "main" as const,
         thinkingLevel: null,
       });
     // Every purpose's models, fallbacks included, can receive a run's content.
@@ -157,7 +158,7 @@ export async function aiConsentStatus(
           ? await findModelCredentialById(deps.prisma, actor, choice.credentialId)
           : await findModelCredential(deps.prisma, actor, choice.provider, choice.modelId);
         return credential
-          ? { provider: choice.provider, id: choice.modelId, credential, thinkingLevel: null }
+          ? { provider: choice.provider, id: choice.modelId, credential, source: "main" as const, thinkingLevel: null }
           : null;
       }),
     );
@@ -172,6 +173,7 @@ export async function aiConsentStatus(
           deps.env.teamChatJudgeProvider,
           deps.env.teamChatJudgeModel,
         ),
+        source: "deployment" as const,
         thinkingLevel: null,
       });
     }
