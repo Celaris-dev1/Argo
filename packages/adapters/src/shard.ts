@@ -99,16 +99,27 @@ export async function shardLoads(
   prisma: Pick<PrismaClient, "computer">,
   config: ShardConfig,
   now: Date = new Date(),
+  options: { runningOnly?: boolean } = {},
 ): Promise<Map<string, number>> {
   const loads = new Map(config.shards.map((shard) => [shard, 0]));
   const rows = await prisma.computer.groupBy({
     by: ["shard"],
-    where: {
-      OR: [
-        { state: { in: ["running", "booting", "suspending"] } },
-        { state: "suspended", updatedAt: { gt: new Date(now.getTime() - 2 * 60 * 60 * 1000) } },
-      ],
-    },
+    where: options.runningOnly
+      ? // Rebalance decisions compare bots actually up per host. Counting
+        // recently suspended rows here would let a bulk reassignment of
+        // sleeping computers (which stamps updatedAt on every moved row)
+        // make the receiving shard look overloaded for hours and suppress
+        // rebalancing on the shard that really holds the running bots.
+        { state: { in: ["running", "booting", "suspending"] } }
+      : {
+          OR: [
+            { state: { in: ["running", "booting", "suspending"] } },
+            {
+              state: "suspended",
+              updatedAt: { gt: new Date(now.getTime() - 2 * 60 * 60 * 1000) },
+            },
+          ],
+        },
     _count: { _all: true },
   });
   for (const row of rows) {
