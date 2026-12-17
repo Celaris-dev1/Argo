@@ -1,4 +1,7 @@
 export const RU_MESSAGES: Record<string, string> = {
+  "What's new": "Что нового",
+  "Everything Argo and Argonaut shipped, newest first.": "Всё, что выпустили Argo и Argonaut, сначала самое новое.",
+  "Full history at argoai.top/changelog": "Полная история на argoai.top/changelog",
   "Terms of Use": "Условия использования",
   "I'm 18 or older and agree to the Terms of Use.":
     "Мне исполнилось 18 лет, и я принимаю Условия использования.",

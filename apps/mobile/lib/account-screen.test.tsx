@@ -448,13 +448,13 @@ it.each([false, true])(
       const links = [
         "Artifacts",
         "Models",
+        "What's new",
         "Voice",
         "Approvals",
         "Vault",
         "Integrations",
         "Skills",
         "Messaging",
-        "AI data sharing",
       ];
       const start = titles.indexOf("Artifacts");
       expect(titles.slice(start, start + links.length)).toEqual(links);

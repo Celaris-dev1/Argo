@@ -1,4 +1,7 @@
 export const NL_MESSAGES: Record<string, string> = {
+  "What's new": "Wat is nieuw",
+  "Everything Argo and Argonaut shipped, newest first.": "Alles wat Argo en Argonaut hebben uitgebracht, nieuwste eerst.",
+  "Full history at argoai.top/changelog": "Volledige geschiedenis op argoai.top/changelog",
   "Terms of Use": "Gebruiksvoorwaarden",
   "I'm 18 or older and agree to the Terms of Use.":
     "Ik ben 18 jaar of ouder en ga akkoord met de Gebruiksvoorwaarden.",

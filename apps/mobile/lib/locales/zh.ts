@@ -1,4 +1,7 @@
 export const ZH_MESSAGES: Record<string, string> = {
+  "What's new": "最新动态",
+  "Everything Argo and Argonaut shipped, newest first.": "Argo 和 Argonaut 发布的一切，最新在前。",
+  "Full history at argoai.top/changelog": "完整历史见 argoai.top/changelog",
   "Terms of Use": "使用条款",
   "I'm 18 or older and agree to the Terms of Use.": "我已年满 18 岁，并同意使用条款。",
   Read: "阅读",
