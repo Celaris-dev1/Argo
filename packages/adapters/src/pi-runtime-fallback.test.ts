@@ -70,7 +70,11 @@ vi.mock("./pi-openai-compatible-provider.js", () => ({
 import { estimateModelContextTokens } from "./model-context.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS } from "./model-vision.js";
 import { PiAgentRuntime } from "./pi-runtime.js";
-import { MODEL_STREAM_IDLE_TIMEOUT_MS, MODEL_STREAM_TIMEOUT_MS } from "./pi-runtime-limits.js";
+import {
+  DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS,
+  MODEL_STREAM_IDLE_TIMEOUT_MS,
+  MODEL_STREAM_TIMEOUT_MS,
+} from "./pi-runtime-limits.js";
 import { MODEL_STREAM_IDLE_TIMEOUT_MESSAGE } from "./pi-runtime-stream.js";
 import { PiJsonlSessionRecorder } from "./pi-session.js";
 
@@ -3292,4 +3296,140 @@ describe("Pi runtime reasoning efforts an endpoint refuses", () => {
       ]);
     },
   );
+});
+
+describe("Pi runtime first-output watchdog", () => {
+  const backup = () => [{ provider: backupA.provider, id: backupA.id, apiKey: "backup-key" }];
+
+  function hungStream(target: Model<"openai-completions">) {
+    const result = new AssistantMessageEventStream();
+    result.push({
+      type: "start",
+      partial: message(target, [], "stop"),
+    });
+    return result;
+  }
+
+  it("moves to the backup when the primary produces no output in time", async () => {
+    vi.useFakeTimers();
+    let primarySignal: AbortSignal | undefined;
+    providerState.stream.mockImplementation(
+      (
+        target: Model<"openai-completions">,
+        _context: unknown,
+        options: { signal?: AbortSignal },
+      ) => {
+        if (target.provider !== primary.provider)
+          return stream(
+            target,
+            message(target, [{ type: "text", text: "Backup answer." }], "stop"),
+          );
+        primarySignal = options.signal;
+        return hungStream(target);
+      },
+    );
+    const input = request(backup());
+    const outcome = run(input);
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS);
+    const events = await outcome;
+    expect(events).toContainEqual({ type: "text", text: "Backup answer." });
+    expect(
+      providerState.stream.mock.calls.map(
+        ([target]) => (target as Model<"openai-completions">).provider,
+      ),
+    ).toEqual([primary.provider, backupA.provider]);
+    expect(primarySignal?.aborted).toBe(true);
+    expect(input.executeTool).not.toHaveBeenCalled();
+  });
+
+  it("does not switch once the primary is thinking", async () => {
+    vi.useFakeTimers();
+    const primaryStream = new AssistantMessageEventStream();
+    const thinking = message(primary, [{ type: "thinking", thinking: "Working." }], "stop");
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) => {
+      if (target.provider !== primary.provider)
+        return stream(target, message(target, [{ type: "text", text: "Backup answer." }], "stop"));
+      primaryStream.push({ type: "start", partial: message(primary, [], "stop") });
+      primaryStream.push({ type: "thinking_start", contentIndex: 0, partial: thinking });
+      primaryStream.push({
+        type: "thinking_delta",
+        contentIndex: 0,
+        delta: "Working.",
+        partial: thinking,
+      });
+      return primaryStream;
+    });
+    const outcome = run(request(backup()));
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS * 3);
+    expect(providerState.stream).toHaveBeenCalledTimes(1);
+    const done = message(
+      primary,
+      [
+        { type: "thinking", thinking: "Working." },
+        { type: "text", text: "Primary answer." },
+      ],
+      "stop",
+    );
+    primaryStream.push({
+      type: "thinking_end",
+      contentIndex: 0,
+      content: "Working.",
+      partial: done,
+    });
+    primaryStream.push({ type: "done", reason: "stop", message: done });
+    primaryStream.end(done);
+    expect(await outcome).toContainEqual({ type: "text", text: "Primary answer." });
+  });
+
+  it("leaves a model with no backup on the full header bound", async () => {
+    vi.useFakeTimers();
+    const primaryStream = hungStream(primary);
+    providerState.stream.mockReturnValue(primaryStream);
+    const outcome = run(request());
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS * 3);
+    expect(providerState.stream).toHaveBeenCalledTimes(1);
+    const done = message(primary, [{ type: "text", text: "Slow answer." }], "stop");
+    primaryStream.push({ type: "done", reason: "stop", message: done });
+    primaryStream.end(done);
+    expect(await outcome).toContainEqual({ type: "text", text: "Slow answer." });
+  });
+
+  it("switches only once: the last backup keeps the full bound", async () => {
+    vi.useFakeTimers();
+    const backupStream = hungStream(backupA);
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider ? hungStream(target) : backupStream,
+    );
+    const outcome = run(request(backup()));
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS);
+    expect(providerState.stream).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS * 3);
+    expect(providerState.stream).toHaveBeenCalledTimes(2);
+    const done = message(backupA, [{ type: "text", text: "Backup answer." }], "stop");
+    backupStream.push({ type: "done", reason: "stop", message: done });
+    backupStream.end(done);
+    expect(await outcome).toContainEqual({ type: "text", text: "Backup answer." });
+  });
+
+  it("can be disabled by the operator", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("MODEL_FIRST_OUTPUT_TIMEOUT_MS", "0");
+    try {
+      const primaryStream = hungStream(primary);
+      providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+        target.provider === primary.provider
+          ? primaryStream
+          : stream(target, message(target, [{ type: "text", text: "Backup answer." }], "stop")),
+      );
+      const outcome = run(request(backup()));
+      await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS * 3);
+      expect(providerState.stream).toHaveBeenCalledTimes(1);
+      const done = message(primary, [{ type: "text", text: "Primary answer." }], "stop");
+      primaryStream.push({ type: "done", reason: "stop", message: done });
+      primaryStream.end(done);
+      expect(await outcome).toContainEqual({ type: "text", text: "Primary answer." });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

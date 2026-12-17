@@ -35,6 +35,7 @@ import { assistantText, messageHasToolCall, sanitizeProviderError } from "./pi-r
 import {
   effectiveOutputReserve,
   MODEL_STREAM_TIMEOUT_MS,
+  modelFirstOutputTimeoutMs,
   resolveCompletionMaxTokens,
 } from "./pi-runtime-limits.js";
 import type { RuntimeModelTarget } from "./pi-runtime-models.js";
@@ -124,6 +125,21 @@ function isStreamCut(message: AssistantMessage): boolean {
     /terminated|stream ended|finish_reason|connection|timed out|idle timeout|socket|network|ECONNRESET/i.test(
       message.errorMessage ?? "",
     )
+  );
+}
+
+/** Abort reason recorded when a model produced no output before the first-output bound. */
+export const MODEL_FIRST_OUTPUT_TIMEOUT_MESSAGE = "Model produced no output in time";
+
+/**
+ * Thinking, text, or a tool call: proof the model itself is answering, as
+ * opposed to a bare start, which a queued gateway can precede by a minute.
+ */
+function eventHasFirstOutput(event: AssistantMessageEvent): boolean {
+  return (
+    event.type.startsWith("thinking_") ||
+    event.type.startsWith("text_") ||
+    event.type.startsWith("toolcall_")
   );
 }
 
@@ -459,8 +475,37 @@ export function fallbackAwareModelStream(
         ? { ...active, model: { ...active.model, thinkingLevelMap } }
         : active;
       const outputCap = state.outputCaps?.get(targetKey);
+      // First-output watchdog: armed only while an untried backup remains, so
+      // aborting this attempt always has somewhere to go. It fires before any
+      // thinking, text, or tool call, so nothing shown or run is repeated.
+      const attemptController = new AbortController();
+      const firstOutputTimeoutMs = modelFirstOutputTimeoutMs();
+      const watchdogArmed =
+        firstOutputTimeoutMs > 0 && state.nextIndex < (state.request.fallbackModels?.length ?? 0);
+      let firstOutputTimedOut = false;
+      let watchdogTimer: ReturnType<typeof setTimeout> | undefined;
+      let fireWatchdog: (() => void) | undefined;
+      const watchdog = watchdogArmed
+        ? new Promise<void>((resolve) => {
+            fireWatchdog = resolve;
+          })
+        : undefined;
+      const disarmWatchdog = () => {
+        if (watchdogTimer !== undefined) clearTimeout(watchdogTimer);
+        watchdogTimer = undefined;
+      };
+      if (watchdogArmed) {
+        watchdogTimer = setTimeout(() => {
+          watchdogTimer = undefined;
+          firstOutputTimedOut = true;
+          attemptController.abort(new Error(MODEL_FIRST_OUTPUT_TIMEOUT_MESSAGE));
+          fireWatchdog?.();
+        }, firstOutputTimeoutMs);
+        watchdogTimer.unref?.();
+      }
       const attemptOptions = {
         ...options,
+        signal: AbortSignal.any([signal, attemptController.signal]),
         ...(retries > 0 || sizingFailure ? { timeoutMs: remainingMs } : {}),
         ...(outputCap !== undefined
           ? { maxTokens: Math.min(outputCap, options?.maxTokens ?? outputCap) }
@@ -503,11 +548,50 @@ export function fallbackAwareModelStream(
               : attemptOptions,
         );
       } catch (error) {
+        disarmWatchdog();
         finishWithThrownError(target, error);
         return;
       }
+      let iterator: AsyncIterator<AssistantMessageEvent> | undefined;
       try {
-        for await (const event of stream) {
+        iterator = stream[Symbol.asyncIterator]();
+        for (;;) {
+          const pending = iterator.next().then(
+            (result) => ({ result }),
+            (error: unknown) => ({ error }),
+          );
+          const raced = watchdog
+            ? await Promise.race([pending, watchdog.then(() => undefined)])
+            : await pending;
+          if (raced && "error" in raced) throw raced.error;
+          let event: AssistantMessageEvent;
+          if (!raced) {
+            // The watchdog fired and aborted the attempt; do not wait for a
+            // provider that may ignore the abort to notice.
+            const failure: AssistantMessage = {
+              role: "assistant",
+              content: [],
+              api: target.model.api,
+              provider: target.model.provider,
+              model: target.model.id,
+              usage: {
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 0,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+              stopReason: "error",
+              errorMessage: MODEL_FIRST_OUTPUT_TIMEOUT_MESSAGE,
+              timestamp: Date.now(),
+            };
+            event = { type: "error", reason: "error", error: failure };
+          } else {
+            if (raced.result.done) break;
+            event = raced.result.value;
+            if (eventHasFirstOutput(event)) disarmWatchdog();
+          }
           if (event.type === "error") {
             recordFailure(target, event.error.errorMessage ?? "Model request failed.");
             let terminalEvent = event;
@@ -516,6 +600,42 @@ export function fallbackAwareModelStream(
             const hasTerminalVisibleOutput = isStreamCut(event.error)
               ? hasVisibleText(event.error)
               : assistantHasVisibleOutput(event.error);
+            if (
+              firstOutputTimedOut &&
+              !sawVisibleOutput &&
+              !hasTerminalVisibleOutput &&
+              !signalAborted()
+            ) {
+              // No output arrived, so switching repeats nothing the user saw
+              // and runs no tool twice. The hung model is not retried: the
+              // backup answers this call, and later calls start on it.
+              getLogger().warn("model.first_output_timeout", {
+                runId: state.request.runId,
+                provider: target.config.provider,
+                model: target.config.id,
+                timeoutMs: firstOutputTimeoutMs,
+              });
+              state.primaryFailure ??= MODEL_FIRST_OUTPUT_TIMEOUT_MESSAGE;
+              const next = await resolveNext(target);
+              if (failIfAborted(target)) return;
+              if (next) {
+                state.messagesBeforeSwitch = context.messages.length;
+                await state.onSwitch(next);
+                if (failIfAborted(target)) return;
+                outputBudget = undefined;
+                thinkingOverride = undefined;
+                buffered = [];
+                restart = true;
+                break;
+              }
+              // Every backup was skipped: fail with the timeout rather than
+              // the abort the watchdog caused.
+              for (const pendingEvent of buffered) output.push(pendingEvent);
+              buffered = [];
+              output.push(event);
+              output.end(event.error);
+              return;
+            }
             if (
               !sawVisibleOutput &&
               !hasTerminalVisibleOutput &&
@@ -895,6 +1015,11 @@ export function fallbackAwareModelStream(
         for (const pending of buffered) output.push(pending);
         finishWithThrownError(target, error);
         return;
+      } finally {
+        disarmWatchdog();
+        // Closing the iterator disposes wrappers around the provider stream
+        // (the idle watchdog) on terminal and restart paths alike.
+        void iterator?.return?.().catch(() => undefined);
       }
       if (restart) continue;
       for (const pending of buffered) output.push(pending);
