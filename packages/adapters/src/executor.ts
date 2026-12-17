@@ -158,6 +158,7 @@ import {
   isTerminalModelSetupError,
   resolveConnectedModelKey,
   resolveConnectedRunModel,
+  resolveDeploymentRunModel,
   resolveModelKey,
   resolveRunModel,
   runtimeFallbackModel,
@@ -878,6 +879,13 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           Promise.resolve(
             scripted ? [] : mainModel.backups.length ? mainModel.backups : deploymentBackups,
           );
+        // Deployment backups are served by the deployment, like the default
+        // itself; no member connection stands behind them to resolve.
+        const isDeploymentBackup = (choice: ModelRoleChoice) =>
+          !mainModel.backups.length &&
+          deploymentBackups.some(
+            (backup) => backup.provider === choice.provider && backup.modelId === choice.modelId,
+          );
         // Backups that could not start here are not offered again once the model runs.
         const backupsUnavailable = new Set<ModelRoleChoice>();
         // A main model with no connection, or whose provider refused its sign-in, runs on the
@@ -886,15 +894,28 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           if (run.modelPinned) return undefined;
           for (const choice of await loadBackups()) {
             try {
-              const backup = await resolveConnectedModelKey(
-                modelDeps,
-                run,
-                choice.provider,
-                choice.modelId,
-                (values) => runSecrets.push(...values),
-                true,
-                choice.credentialId,
-              );
+              const backup = isDeploymentBackup(choice)
+                ? {
+                    credential: null,
+                    resolved: await resolveModelKey(
+                      modelDeps,
+                      run.userId,
+                      run.spaceId,
+                      null,
+                      choice.provider,
+                      choice.modelId,
+                      (values) => runSecrets.push(...values),
+                    ),
+                  }
+                : await resolveConnectedModelKey(
+                    modelDeps,
+                    run,
+                    choice.provider,
+                    choice.modelId,
+                    (values) => runSecrets.push(...values),
+                    true,
+                    choice.credentialId,
+                  );
               getLogger().warn("model.primary_unavailable.backup_used", {
                 runId,
                 "model.provider": choice.provider,
@@ -1736,6 +1757,14 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
                     const key = fallbackKey(provider, modelId, connectionId);
                     if (!fallbackModelKeys.has(key))
                       throw new Error("Backup model is not selected");
+                    if (isDeploymentBackup({ provider, modelId }))
+                      return resolveDeploymentRunModel(
+                        modelDeps,
+                        { userId: run.userId, spaceId: run.spaceId },
+                        provider,
+                        modelId,
+                        (values) => runSecrets.push(...values),
+                      );
                     return resolveConnectedModel(
                       { userId: run.userId, spaceId: run.spaceId },
                       provider,

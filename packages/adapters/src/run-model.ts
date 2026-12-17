@@ -439,6 +439,74 @@ export async function resolveConnectedModelKey(
   return { credential, resolved };
 }
 
+function runModelFromResolved(
+  provider: string,
+  modelId: string,
+  credentialId: string | undefined,
+  thinkingLevel: string | null | undefined,
+  credential: { defaultModel?: string | null; thinkingLevel?: string | null } | null,
+  resolved: Awaited<ReturnType<typeof resolveModelKey>>,
+): AgentRunRequest["model"] {
+  return {
+    provider,
+    id: modelId,
+    ...(credentialId ? { connectionId: credentialId } : {}),
+    apiKey: resolved.apiKey,
+    callObserver: resolved.callObserver,
+    ...cloudflareRunFields(resolved),
+    baseUrl: resolved.baseUrl,
+    apiProtocol: resolved.apiProtocol,
+    headers: resolved.headers,
+    allowPrivateEndpoint: resolved.allowPrivateEndpoint,
+    cacheCapabilities: resolved.cacheCapabilities,
+    contextWindow: resolved.contextWindow,
+    reasoning: resolved.reasoning,
+    maxTokens: resolved.maxTokens,
+    acceptsImages: resolved.acceptsImages,
+    maxImagesPerPrompt: resolved.maxImagesPerPrompt,
+    thinkingLevel:
+      ((thinkingLevel !== undefined
+        ? thinkingLevel
+        : credential?.defaultModel === modelId
+          ? credential?.thinkingLevel
+          : null) as AgentRunRequest["model"]["thinkingLevel"]) ??
+      resolved.thinkingLevel ??
+      null,
+    oauth: resolved.oauth
+      ? {
+          credential: resolved.oauth,
+          persist: resolved.persistOAuth,
+          retire: resolved.retireOAuth,
+        }
+      : undefined,
+  };
+}
+
+/**
+ * An operator-named deployment backup, served by the deployment exactly like
+ * the deployment default itself: no member connection stands behind it, so
+ * the connected-model path (which demands a stored credential) must not be
+ * asked to prepare it.
+ */
+export async function resolveDeploymentRunModel(
+  deps: ExecutorDeps,
+  scope: { userId: string; spaceId: string },
+  provider: string,
+  modelId: string,
+  registerSecrets?: (values: string[]) => void,
+): Promise<AgentRunRequest["model"]> {
+  const resolved = await resolveModelKey(
+    deps,
+    scope.userId,
+    scope.spaceId,
+    null,
+    provider,
+    modelId,
+    registerSecrets,
+  );
+  return runModelFromResolved(provider, modelId, undefined, null, null, resolved);
+}
+
 export async function resolveConnectedRunModel(
   deps: ExecutorDeps,
   scope: { userId: string; spaceId: string },
@@ -460,40 +528,7 @@ export async function resolveConnectedRunModel(
     requireStoredSecret,
     credentialId,
   );
-  return {
-    provider,
-    id: modelId,
-    ...(credentialId ? { connectionId: credentialId } : {}),
-    apiKey: resolved.oauth ? undefined : resolved.apiKey,
-    callObserver: resolved.callObserver,
-    ...cloudflareRunFields(resolved),
-    baseUrl: resolved.baseUrl,
-    apiProtocol: resolved.apiProtocol,
-    headers: resolved.headers,
-    allowPrivateEndpoint: resolved.allowPrivateEndpoint,
-    cacheCapabilities: resolved.cacheCapabilities,
-    contextWindow: resolved.contextWindow,
-
-    reasoning: resolved.reasoning,
-    maxTokens: resolved.maxTokens,
-    acceptsImages: resolved.acceptsImages,
-    maxImagesPerPrompt: resolved.maxImagesPerPrompt,
-    thinkingLevel:
-      ((thinkingLevel !== undefined
-        ? thinkingLevel
-        : credential?.defaultModel === modelId
-          ? credential?.thinkingLevel
-          : null) as AgentRunRequest["model"]["thinkingLevel"]) ??
-      resolved.thinkingLevel ??
-      null,
-    oauth: resolved.oauth
-      ? {
-          credential: resolved.oauth,
-          persist: resolved.persistOAuth,
-          retire: resolved.retireOAuth,
-        }
-      : undefined,
-  };
+  return runModelFromResolved(provider, modelId, credentialId, thinkingLevel, credential, resolved);
 }
 
 function logRetiredOverride(
