@@ -45,7 +45,11 @@ import {
   restoreComputerWorkspace,
 } from "./computer-workspace.js";
 import { resolveAgentHomePath } from "./home.js";
-import { ObjectAgentHomeStore } from "./home-object-store.js";
+import {
+  HomeSaveConflictError,
+  isHomeConflictError,
+  ObjectAgentHomeStore,
+} from "./home-object-store.js";
 import { sandboxAllowanceUsedUp } from "./sandbox-allowance.js";
 import {
   isSandboxDamagedError,
@@ -53,6 +57,34 @@ import {
   isSandboxUnsafeStopError,
 } from "./sandbox-errors.js";
 import { ownsComputerShard, resolveShardConfig } from "./shard.js";
+
+/**
+ * After a home conflict, provisioning the same computer again within this
+ * window fails fast instead of re-running hydrate/checkpoint work that
+ * cannot succeed until another writer or a fresh hydration settles the
+ * home. Bounded so a shard full of conflicted computers cannot grow it.
+ */
+export const HOME_CONFLICT_CIRCUIT_MS = 120_000;
+const homeConflictCircuit = new Map<string, number>();
+
+export function noteHomeConflict(computerId: string, now: number = Date.now()): void {
+  homeConflictCircuit.set(computerId, now + HOME_CONFLICT_CIRCUIT_MS);
+  while (homeConflictCircuit.size > 512) {
+    const oldest = homeConflictCircuit.keys().next().value;
+    if (oldest === undefined) break;
+    homeConflictCircuit.delete(oldest);
+  }
+}
+
+export function homeConflictCircuitOpen(computerId: string, now?: number): boolean {
+  const until = homeConflictCircuit.get(computerId);
+  if (until === undefined) return false;
+  if (until <= (now ?? Date.now())) {
+    homeConflictCircuit.delete(computerId);
+    return false;
+  }
+  return true;
+}
 
 type ComputerUpdateProgress = (
   stage: Exclude<ComputerUpdate["stage"], "preparing">,
@@ -182,6 +214,7 @@ export async function provisionComputer(
 ): Promise<ComputerRef> {
   const started = performance.now();
   const log = getLogger().child({ "computer.id": computerId, "run.id": context.runId });
+  if (homeConflictCircuitOpen(computerId)) throw new HomeSaveConflictError();
   let existing = await deps.prisma.computer.findUniqueOrThrow({ where: { id: computerId } });
   // Takeover fence: a computer reassigned to another shard (hostEpoch bumped)
   // must never be re-activated by this host's supervisor.
@@ -554,6 +587,7 @@ export async function provisionComputer(
     });
     return ref;
   } catch (error) {
+    if (isHomeConflictError(error)) noteHomeConflict(computerId);
     log.warn("computer.provision_failed", {
       provider: existing.kind,
       durationMs: Math.round(performance.now() - started),

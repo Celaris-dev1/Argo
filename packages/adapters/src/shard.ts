@@ -276,12 +276,15 @@ export const SHARD_PEER_AUTHORIZATION_HEADER = "x-argo-peer-authorization";
  */
 export async function claimShardTakeover(
   prisma: Pick<PrismaClient, "computer">,
-  input: { fromShard: string; includeActive?: boolean },
+  input: { fromShard: string; includeActive?: boolean; allowLegacyShard?: boolean },
   config: ShardConfig | undefined = resolveShardConfig(),
 ): Promise<number> {
   if (!config) throw new Error("claimShardTakeover needs ARGO_SHARD set on the standby");
   if (input.fromShard === config.shard) throw new Error("cannot take over this stack's own shard");
-  if (!config.shards.includes(input.fromShard))
+  // A dead shard is usually removed from ARGO_SHARDS before anyone claims
+  // its computers; the operator names it explicitly to allow that source.
+  const legacy = !config.shards.includes(input.fromShard);
+  if (legacy && !input.allowLegacyShard)
     throw new Error(`unknown shard ${input.fromShard}; not in ARGO_SHARDS`);
   const claimed = await prisma.computer.updateMany({
     where: {
@@ -291,7 +294,23 @@ export async function claimShardTakeover(
       ],
       ...(input.includeActive ? {} : { state: { notIn: ["running", "booting", "suspending"] } }),
     },
-    data: { shard: config.shard, hostEpoch: { increment: 1 } },
+    data: {
+      shard: config.shard,
+      hostEpoch: { increment: 1 },
+      // Computers taken from a legacy dead host restart from their stored
+      // home; stale running/control state from that host must not carry over.
+      ...(legacy && input.includeActive
+        ? {
+            state: "suspended",
+            controlHolder: "none",
+            controlLeaseId: null,
+            controlLeaseExpiresAt: null,
+            controlBotId: null,
+            controlRunId: null,
+            runningSince: null,
+          }
+        : {}),
+    },
   });
   return claimed.count;
 }

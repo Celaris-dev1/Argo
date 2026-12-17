@@ -816,6 +816,7 @@ describe("sandbox idle", () => {
         payload: { computerId: id },
         availableAt: new Date(now + DEFAULT_SANDBOX_IDLE_MS),
         replaceKey: `computer.sleep:${id}`,
+        maxAttempts: 5,
         keepExisting: true,
         replaceLockedBefore: abandonedBefore,
       });

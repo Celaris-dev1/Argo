@@ -86,6 +86,21 @@ export class HomeSaveConflictError extends Error {
   }
 }
 
+/** A home conflict or stale cache anywhere in the cause chain. Retrying
+ * immediately cannot fix either: another writer or a fresh hydration must
+ * settle the home first, so callers back off instead of storming. */
+export function isHomeConflictError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    if (current instanceof HomeSaveConflictError || current instanceof CachedHomeStaleError)
+      return true;
+    seen.add(current);
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}
+
 /**
  * Homes whose source of truth is object storage, with `DATA_DIR/homes` as a local cache.
  *

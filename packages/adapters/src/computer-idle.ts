@@ -67,6 +67,47 @@ export const TAKEOVER_IDLE_GRACE_MS = 30 * 60 * 1000;
  */
 export const ABANDONED_SUSPEND_CLAIM_MS = 60 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+/**
+ * One sleep attempt may hold a job slot at most this long. A checkpoint that
+ * hangs past it fails the attempt instead of occupying the queue for an hour;
+ * the idle sweeper queues a fresh check, and the in-flight guard below keeps
+ * that check from checkpointing the same computer concurrently.
+ */
+export const COMPUTER_SLEEP_TIMEOUT_MS = 15 * 60 * 1000;
+const sleepInFlight = new Map<string, Promise<void>>();
+
+export async function withComputerSleepTimeout(
+  computerId: string,
+  sleep: () => Promise<void>,
+  timeoutMs: number = COMPUTER_SLEEP_TIMEOUT_MS,
+): Promise<void> {
+  if (sleepInFlight.has(computerId)) {
+    getLogger().warn("computer.sleep_deferred_in_flight", { "computer.id": computerId });
+    return;
+  }
+  const work = sleep();
+  sleepInFlight.set(computerId, work);
+  void work
+    .catch(() => undefined)
+    .finally(() => {
+      if (sleepInFlight.get(computerId) === work) sleepInFlight.delete(computerId);
+    });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`computer.sleep timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const STATUS_CHECK_TIMEOUT_MS = 15_000;
 const EXECUTING_RUN_STATUSES = ["leased", "running"] as const;
 const BACKGROUND_WORK_MARKER_PREFIX = "/tmp/argo-background-";

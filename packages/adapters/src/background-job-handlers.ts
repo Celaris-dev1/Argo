@@ -18,7 +18,11 @@ import { settleCallRequest } from "./call-request.js";
 import type { CloudAgentConnection } from "./cloud-agent-factory.js";
 import { pollCloudAgent } from "./cloud-agent-poll.js";
 import { expireComputerControl } from "./computer-control.js";
-import { scheduleComputerSleep, sleepComputerIfIdle } from "./computer-idle.js";
+import {
+  scheduleComputerSleep,
+  sleepComputerIfIdle,
+  withComputerSleepTimeout,
+} from "./computer-idle.js";
 import { performComputerUpdate } from "./computer-update.js";
 import type { createRunExecutor } from "./executor.js";
 import type { ExpoPushProvider } from "./expo-push.js";
@@ -171,7 +175,9 @@ export function createBackgroundJobHandlers(deps: {
       await performComputerUpdate(deps, updateId);
     }),
     "computer.sleep": asOwner(computer, async (payload) => {
-      await sleepComputerIfIdle(deps, payload.computerId, { rebalanceTo: payload.rebalanceTo });
+      await withComputerSleepTimeout(payload.computerId, () =>
+        sleepComputerIfIdle(deps, payload.computerId, { rebalanceTo: payload.rebalanceTo }),
+      );
     }),
     "computer.control-expire": asOwner(computer, async (payload) => {
       if (await expireComputerControl(deps, payload.computerId, payload.leaseId)) {

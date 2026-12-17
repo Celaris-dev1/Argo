@@ -108,9 +108,11 @@ export function createDb(
   const adapter = new PrismaPg(pool);
   // A transaction waits for a connection as long as any other query does. Prisma's 2s
   // default failed runs whenever a busy pool took a few seconds to free a connection.
+  // Its 5s run limit likewise expired setup transactions on a far-away database,
+  // and each expiry cascaded into a full run-setup retry.
   const client = new PrismaClient({
     adapter,
-    transactionOptions: { maxWait: CHECKOUT_TIMEOUT_MS },
+    transactionOptions: { maxWait: CHECKOUT_TIMEOUT_MS, timeout: 20_000 },
   });
   // Row-level security wraps everything else, so its findUnique rewrite still runs
   // through content encryption. Text is cleaned for Postgres before any of them see it.

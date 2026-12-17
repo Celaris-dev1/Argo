@@ -134,7 +134,7 @@ describe("execution start timing", () => {
         expect(
           prisma.run.updateMany.mock.calls.every(([args]) => args.data.startedAt === undefined),
         ).toBe(true);
-        expect(sink.events).toEqual([]);
+        expect(sink.events.every((event) => event.message === "run.stage")).toBe(true);
         return lease;
       });
       await expect(start()).rejects.toThrow("attempt setup failed");

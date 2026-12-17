@@ -57,6 +57,7 @@ import {
   loadLoginPasswordRedactions,
   loadRunLoginRedactions,
 } from "./bot-secrets.js";
+import { boundedParallel } from "./bounded-parallel.js";
 import { createBrowserProvider } from "./browser-provider-factory.js";
 import { agentConnectionTools, builtinAgentTools } from "./builtin-tools.js";
 import { cloudAgentsEnabled } from "./cloud-agent-factory.js";
@@ -80,6 +81,7 @@ import {
   persistLivePluginConnections,
   selectRunConnections,
 } from "./connection-context.js";
+import { ConnectorDiscoveryCache } from "./connector-discovery-cache.js";
 import { formatCurrentTimeInstruction } from "./current-time.js";
 import { resolveDeploymentModel } from "./deployment-model.js";
 import type { ExecutorDeps } from "./executor-deps.js";
@@ -93,6 +95,7 @@ import {
   MAX_RECALLED_MEMORIES,
   selectCompactedHistory,
 } from "./history-compaction.js";
+import { isHomeConflictError } from "./home-object-store.js";
 import { createMediaGenerationProvider } from "./media-generation-factory.js";
 import { loadAgentMemoryContext } from "./memory-context.js";
 import { HostedModelCreditsRequiredError } from "./model-credit-observer.js";
@@ -162,6 +165,7 @@ import {
   retryRoutineRun,
   wakeRoutine,
 } from "./run-routines.js";
+import { RunStageTimer } from "./run-stage-timing.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
   offeredFleetTools,
@@ -215,6 +219,9 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
     executorDeps.browser ?? createBrowserProvider(undefined, { sandbox: executorDeps.sandbox });
   const cloudAgent = executorDeps.cloudAgent;
   const resolveConnectedModel = resolveConnectedRunModel.bind(undefined, executorDeps);
+  const discoveryCache = executorDeps.connector
+    ? new ConnectorDiscoveryCache((context) => executorDeps.connector!.discoverTools(context))
+    : undefined;
   return {
     resolveConnectedModel,
     contextStrategy,
@@ -227,12 +234,14 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
     retryRoutineRun: retryRoutineRun.bind(undefined, executorDeps),
 
     async continueRun(runId: string, workerId: string, onRunStarted?: () => void) {
+      const pickupAt = Date.now();
       let deps = executorDeps;
       // A stopping process must not claim work it cannot finish. The row stays
       // queued or expired for a worker that is still running.
       if (deps.shutdownSignal?.aborted) return;
       const run = await deps.prisma.run.findUnique({ where: { id: runId } });
       if (!run) return;
+      const stages = new RunStageTimer(runId, run.createdAt, pickupAt);
       // Logs and security events raised by this run's tools name its account and space.
       enrichLogContext({
         "run.id": runId,
@@ -497,45 +506,56 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           savedLoginPasswordRedactions,
           purchaseRedactions,
           runLoginRedactions,
-        ] = await Promise.all([
-          deps.prisma.bot.findUniqueOrThrow({
-            where: { id: run.botId },
-            include: { computer: true },
-          }),
-          deps.prisma.thread.findUniqueOrThrow({ where: { id: run.threadId } }),
-          loadRunHistoryMessages(deps.prisma, run, LEGACY_HISTORY_WINDOW_SIZE, channelId),
-          run.trigger === "bot_message"
-            ? loadBotMessageContext(deps.prisma, run.sourceMessageId)
-            : Promise.resolve(undefined),
-          deps.prisma.task.findUniqueOrThrow({ where: { id: run.taskId } }),
-          deps.prisma.connection.findMany({
-            where: { userId: run.userId, spaceId: run.spaceId },
-            select: {
-              id: true,
-              connectorId: true,
-              provider: true,
-              providerRef: true,
-              displayName: true,
-              status: true,
-            },
-          }),
-          resolveMemberMainModelWithBackups(deps, run),
-          deps.prisma.deploymentSettings.findUnique({
-            where: { id: "default" },
-          }),
-          deps.memoryProviders.resolve(run.spaceId),
-          deps.prisma.taughtSkill.findMany({
-            where: { botId: run.botId, spaceId: run.spaceId, status: "saved" },
-          }),
-          listAgentSkillRecords(deps.prisma, {
-            spaceId: run.spaceId,
-            userId: run.userId,
-          }),
-          loadBotCommandEnvironment(deps.prisma, deps.secretStore, run),
-          loadLoginPasswordRedactions(deps.prisma, deps.secretStore, run),
-          deps.paymentWallet ? loadPurchaseRedactions(deps, run) : [],
-          loadRunLoginRedactions(deps.prisma, deps.secretStore, run, run.id),
-        ]);
+        ] = await boundedParallel(
+          [
+            () =>
+              deps.prisma.bot.findUniqueOrThrow({
+                where: { id: run.botId },
+                include: { computer: true },
+              }),
+            () => deps.prisma.thread.findUniqueOrThrow({ where: { id: run.threadId } }),
+            () => loadRunHistoryMessages(deps.prisma, run, LEGACY_HISTORY_WINDOW_SIZE, channelId),
+            () =>
+              run.trigger === "bot_message"
+                ? loadBotMessageContext(deps.prisma, run.sourceMessageId)
+                : Promise.resolve(undefined),
+            () => deps.prisma.task.findUniqueOrThrow({ where: { id: run.taskId } }),
+            () =>
+              deps.prisma.connection.findMany({
+                where: { userId: run.userId, spaceId: run.spaceId },
+                select: {
+                  id: true,
+                  connectorId: true,
+                  provider: true,
+                  providerRef: true,
+                  displayName: true,
+                  status: true,
+                },
+              }),
+            () => resolveMemberMainModelWithBackups(deps, run),
+            () =>
+              deps.prisma.deploymentSettings.findUnique({
+                where: { id: "default" },
+              }),
+            () => deps.memoryProviders.resolve(run.spaceId),
+            () =>
+              deps.prisma.taughtSkill.findMany({
+                where: { botId: run.botId, spaceId: run.spaceId, status: "saved" },
+              }),
+            () =>
+              listAgentSkillRecords(deps.prisma, {
+                spaceId: run.spaceId,
+                userId: run.userId,
+              }),
+            () => loadBotCommandEnvironment(deps.prisma, deps.secretStore, run),
+            () => loadLoginPasswordRedactions(deps.prisma, deps.secretStore, run),
+            () => (deps.paymentWallet ? loadPurchaseRedactions(deps, run) : []),
+            () => loadRunLoginRedactions(deps.prisma, deps.secretStore, run, run.id),
+          ],
+          // At most a worker pool's worth at once: extra reads only queued for
+          // a connection and starved other runs on the same shard.
+          5,
+        );
         markSetup("context");
         const main = mainModel.main;
         // The settings row above already carries the billing flag; re-reading it
@@ -634,9 +654,12 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           payload: { trigger: run.trigger, routineId: run.routineId },
         });
         void startedEventPromise.catch(() => undefined);
-        const discoveredPromise = deps.connector
-          ? deps.connector.discoverTools(context)
-          : Promise.resolve([]);
+        const discoveredPromise = (
+          discoveryCache ? discoveryCache.discoverTools(context) : Promise.resolve([])
+        ).then((tools) => {
+          stages.mark("discovery_done");
+          return tools;
+        });
         void discoveredPromise.catch(() => undefined);
         const threadContext = threadContextForRun(
           run.trigger,
@@ -736,18 +759,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
                 context,
               )
             : Promise.resolve(null);
-        const [
-          ,
-          discovered,
-          currentTurnImages,
-          memoryContext,
-          scratchpadContext,
-          ticketContext,
-          recalled,
-        ] = await Promise.all([
-          startedEventPromise,
-          discoveredPromise,
-          loadCurrentTurnImages(deps, turnBlocks, context),
+        const memoryContextPromise = Promise.all([
           messagingChannelRun
             ? Promise.resolve("")
             : loadAgentMemoryContext(deps.memory, bot.id, context),
@@ -764,6 +776,20 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
                 text: task.prompt,
               }),
           recallPromise,
+        ]).then((values) => {
+          stages.mark("memory_context_done");
+          return values;
+        });
+        const [
+          ,
+          discovered,
+          currentTurnImages,
+          [memoryContext, scratchpadContext, ticketContext, recalled],
+        ] = await Promise.all([
+          startedEventPromise,
+          discoveredPromise,
+          loadCurrentTurnImages(deps, turnBlocks, context),
+          memoryContextPromise,
         ]);
         markSetup("discovery");
         const semanticMemoryEnabled = Boolean(semanticMemory) && !messagingChannelRun;
@@ -949,6 +975,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           async () => {
             getLogger().info("computer.requested");
             const computer = await provisionComputer(deps, storedComputer.id, context, "bot");
+            stages.mark("provision_done");
             computerUse.screenRelease = { computer, context, keepWarm: false };
             scheduleComputerSleep(deps.jobs, storedComputer.id);
             // Earlier attachments wait for the computer's first use; every start copies them
@@ -1588,6 +1615,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         const stopWorkStatus = startWorkStatusPulse(ctx);
         try {
           if (checkpointLoadError) throw checkpointLoadError;
+          stages.mark("model_sent");
           const runtimeEvents = deps.runtime.run(
             {
               botId: bot.id,
@@ -1802,7 +1830,14 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
             },
             context,
           );
-          if (await consumeRunEvents(ctx, runtimeEvents)) return;
+          const stagedEvents = (async function* () {
+            for await (const event of runtimeEvents) {
+              if (event.type === "text" || event.type === "tool" || event.type === "done")
+                stages.mark("first_token");
+              yield event;
+            }
+          })();
+          if (await consumeRunEvents(ctx, stagedEvents)) return;
           if (await interruptedByShutdown()) return;
           await completeRun(ctx);
           if (releaseNote) {
@@ -1837,8 +1872,13 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         const providerOutage =
           setupError instanceof SandboxUnavailableError ||
           setupError instanceof SandboxUnresponsiveError;
+        // A home saved elsewhere or a stale cached home cannot be fixed by
+        // retrying setup seconds later; that loop is what turned one
+        // conflicted computer into a shard-wide retry storm. Spread these
+        // retries like a provider outage so hydration/another writer settles.
+        const homeConflict = isHomeConflictError(setupError);
         // A lost lease aborted setup on purpose; whatever that interrupted is not a failure.
-        if (providerOutage || !lease.valid) {
+        if (providerOutage || homeConflict || !lease.valid) {
           getLogger().warn("run setup failed", { error: reportedSetupError });
         } else if (!computerBusy) {
           getLogger().error("run setup failed", reportedSetupError);
@@ -1860,9 +1900,10 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           );
           return;
         }
-        const retryDelay = providerOutage
-          ? providerOutageRetryDelay(priorFailures)
-          : computerRetryDelay(fence);
+        const retryDelay =
+          providerOutage || homeConflict
+            ? providerOutageRetryDelay(priorFailures)
+            : computerRetryDelay(fence);
         // One instant for the run and its wake-up job, so neither runs before the other.
         const retryAt = new Date(Date.now() + retryDelay);
         const released = await writeComputerRunRequeue(
@@ -1894,6 +1935,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           throw new Error("Run setup failed; retrying", { cause: reportedSetupError });
         }
       } finally {
+        stages.mark("final");
         getLogger().info("run.computer", {
           "run.id": runId,
           trigger: run.trigger,

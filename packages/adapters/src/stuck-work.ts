@@ -374,3 +374,78 @@ async function sendStuckNotice(
     return "failed";
   }
 }
+
+/** A run older than this with no live lease is a zombie, whatever its status. */
+export const ZOMBIE_RUN_AGE_MS = 24 * 60 * 60 * 1000;
+/** Lease renewal is every minute; an hour past expiry means no heartbeat. */
+export const ZOMBIE_LEASE_GRACE_MS = 60 * 60 * 1000;
+
+/**
+ * Cancel runs that can never finish: queued for over a day (their updatedAt
+ * may keep moving as reconcilers touch them, so age is from creation), and
+ * leased/running for over a day whose lease expired over an hour ago, which
+ * means the owning worker stopped heartbeating. A live long run keeps
+ * renewing its lease and is never touched. Messages are preserved; the
+ * thread gets the same status line as a stuck-work cancel.
+ */
+export async function reconcileZombieRuns(deps: {
+  prisma: PrismaClient;
+  jobs: JobPublisher;
+  events?: ThreadEvents;
+  now: Date;
+  batchSize: number;
+}): Promise<number> {
+  const createdBefore = new Date(deps.now.getTime() - ZOMBIE_RUN_AGE_MS);
+  const leaseBefore = new Date(deps.now.getTime() - ZOMBIE_LEASE_GRACE_MS);
+  const runs = await deps.prisma.run.findMany({
+    where: {
+      createdAt: { lte: createdBefore },
+      OR: [
+        { status: "queued" },
+        { status: { in: ["leased", "running"] }, leaseExpiresAt: { lte: leaseBefore } },
+        {
+          status: { in: ["leased", "running"] },
+          leaseExpiresAt: null,
+          updatedAt: { lte: leaseBefore },
+        },
+      ],
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: deps.batchSize,
+    select: { id: true, status: true, threadId: true, updatedAt: true },
+  });
+  let reaped = 0;
+  for (const run of runs) {
+    if (run.status !== "queued" && run.status !== "leased" && run.status !== "running") continue;
+    try {
+      const expired = await withTransactionRetry(() =>
+        deps.prisma.$transaction((tx) =>
+          expireStuckRun(tx, {
+            runId: run.id,
+            threadId: run.threadId,
+            status: run.status as "queued" | "leased" | "running",
+            updatedAt: run.updatedAt,
+            now: deps.now,
+          }),
+        ),
+      );
+      if (!expired) continue;
+      reaped += 1;
+      getLogger().warn("run.zombie_reaped", {
+        "run.id": run.id,
+        "run.status": run.status,
+      });
+      await deps.events?.notify(run.threadId, expired.seq).catch((error) => {
+        getLogger().error("zombie run realtime notification", error);
+      });
+      if (expired.continuationRunId) {
+        await deps.jobs.enqueue(runContinueJob(expired.continuationRunId)).catch((error) => {
+          getLogger().error("zombie run continuation", error);
+        });
+      }
+    } catch (error) {
+      getLogger().error("zombie run reaping", error);
+    }
+  }
+  return reaped;
+}
