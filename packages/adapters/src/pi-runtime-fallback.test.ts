@@ -3346,10 +3346,7 @@ describe("Pi runtime first-output watchdog", () => {
   it("moves to a keyless local backup, whose key lives in its registration", async () => {
     vi.useFakeTimers();
     const localBackup = model("local", "qwen", 32_768);
-    providerState.models.set(
-      "local/qwen",
-      localBackup as unknown as Record<string, unknown>,
-    );
+    providerState.models.set("local/qwen", localBackup as unknown as Record<string, unknown>);
     providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
       target.provider === primary.provider
         ? hungStream(target)
