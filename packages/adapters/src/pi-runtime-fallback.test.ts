@@ -58,6 +58,7 @@ vi.mock("@earendil-works/pi-ai/providers/all", () => ({
 }));
 
 vi.mock("./pi-local-provider.js", () => ({
+  LOCAL_PROVIDER_ID: "local",
   registerLocalProvider: (models: unknown) => models,
   memberHeaders: (_provider: unknown, _userId: unknown, headers: unknown) => headers,
 }));
@@ -3340,6 +3341,20 @@ describe("Pi runtime first-output watchdog", () => {
     ).toEqual([primary.provider, backupA.provider]);
     expect(primarySignal?.aborted).toBe(true);
     expect(input.executeTool).not.toHaveBeenCalled();
+  });
+
+  it("moves to a keyless local backup, whose key lives in its registration", async () => {
+    vi.useFakeTimers();
+    const localBackup = model("local", "qwen", 32_768);
+    providerState.models.set("local/qwen", localBackup as unknown as Record<string, unknown>);
+    providerState.stream.mockImplementation((target: Model<"openai-completions">) =>
+      target.provider === primary.provider
+        ? hungStream(target)
+        : stream(target, message(target, [{ type: "text", text: "Backup answer." }], "stop")),
+    );
+    const outcome = run(request([{ provider: "local", id: "qwen" }]));
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS);
+    expect(await outcome).toContainEqual({ type: "text", text: "Backup answer." });
   });
 
   it("does not switch once the primary is thinking", async () => {

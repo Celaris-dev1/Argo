@@ -30,6 +30,7 @@ import { estimateModelContextTokens } from "./model-context.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS } from "./model-vision.js";
 import { affordableOpenRouterOutput } from "./openrouter-output-budget.js";
 import { estimatePiImageTokens } from "./pi-image-context.js";
+import { LOCAL_PROVIDER_ID } from "./pi-local-provider.js";
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from "./pi-openai-compatible-provider.js";
 import { assistantText, messageHasToolCall, sanitizeProviderError } from "./pi-runtime-errors.js";
 import {
@@ -405,7 +406,14 @@ export function fallbackAwareModelStream(
         }
         // Never borrow the primary or process-wide key for a backup. Production resolves
         // each candidate lazily from the authenticated user's Space-scoped credential store.
-        if (!config.apiKey && !config.oauth && config.provider !== OPENAI_COMPATIBLE_PROVIDER_ID) {
+        // The deployment's local provider carries its key in its own registration (the
+        // primary runs keyless in this shape too), so it needs no per-backup credential.
+        if (
+          !config.apiKey &&
+          !config.oauth &&
+          config.provider !== OPENAI_COMPATIBLE_PROVIDER_ID &&
+          config.provider !== LOCAL_PROVIDER_ID
+        ) {
           skip("No credential is available for the backup model.");
           continue;
         }
