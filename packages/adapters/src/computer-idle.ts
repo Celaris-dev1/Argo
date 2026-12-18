@@ -28,7 +28,6 @@ import { activeCodingAgent } from "./coding-agent-activity.js";
 import { expireComputerControl, hasActiveComputerControl } from "./computer-control.js";
 import { screenLeaseIdForRun, toComputerRef } from "./computer-lifecycle.js";
 import { checkpointComputerWorkspace } from "./computer-workspace.js";
-import { paidPlanLiftsSaveCap } from "./workspace-save-policy.js";
 import {
   CachedHomeStaleError,
   HomeSaveConflictError,
@@ -44,6 +43,7 @@ import {
   resolveShardConfig,
   shardLoads,
 } from "./shard.js";
+import { paidPlanLiftsSaveCap } from "./workspace-save-policy.js";
 
 export const DEFAULT_SANDBOX_IDLE_MS = 10 * 60 * 1000;
 /** Recheck delay after a checkpoint refuses a stale cached home. */
