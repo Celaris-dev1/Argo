@@ -401,7 +401,7 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
     const digest = createHash("sha256");
     const home = options.source ?? this.pathFor(botId);
     await mkdir(home, { recursive: true });
-    const saveLimits = workspaceSaveLimitsForUser(await this.records.ownerId?.(botId));
+    const saveLimits = await workspaceSaveLimitsForUser(await this.records.ownerId?.(botId));
     await this.storage.put(
       key,
       sealArtifact(

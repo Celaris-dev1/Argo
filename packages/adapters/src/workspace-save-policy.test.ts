@@ -2,8 +2,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  paidPlanLiftsSaveCap,
+  resetSavePlanCache,
   shouldSkipPortableWorkspaceFile,
   UNLIMITED_WORKSPACE_SAVE_LIMITS,
   WORKSPACE_SAVE_LIMITS,
@@ -12,17 +14,56 @@ import {
 } from "./workspace-save-policy.js";
 
 describe("workspace save limits", () => {
-  it("raises the limits only for exempt user ids", () => {
+  beforeEach(() => resetSavePlanCache());
+
+  it("raises the limits only for exempt user ids", async () => {
     const env = { ARGO_UNLIMITED_STORAGE_USER_IDS: " user-1 ,user-2 " };
-    expect(workspaceSaveLimitsForUser("user-1", env)).toEqual(UNLIMITED_WORKSPACE_SAVE_LIMITS);
+    expect(await workspaceSaveLimitsForUser("user-1", env)).toEqual(
+      UNLIMITED_WORKSPACE_SAVE_LIMITS,
+    );
     expect(UNLIMITED_WORKSPACE_SAVE_LIMITS).toEqual({
       maxBytes: 100 * 1024 ** 3,
       maxFiles: 2_000_000,
     });
-    expect(workspaceSaveLimitsForUser("user-3", env)).toEqual(WORKSPACE_SAVE_LIMITS);
-    expect(workspaceSaveLimitsForUser(undefined, env)).toEqual(WORKSPACE_SAVE_LIMITS);
-    expect(workspaceSaveLimitsForUser(null, env)).toEqual(WORKSPACE_SAVE_LIMITS);
-    expect(workspaceSaveLimitsForUser("user-1", {})).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(await workspaceSaveLimitsForUser("user-3", env)).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(await workspaceSaveLimitsForUser(undefined, env)).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(await workspaceSaveLimitsForUser(null, env)).toEqual(WORKSPACE_SAVE_LIMITS);
+    expect(await workspaceSaveLimitsForUser("user-1", {})).toEqual(WORKSPACE_SAVE_LIMITS);
+  });
+
+  it("caps people without a paid profile and lifts the cap for paid ones", async () => {
+    const env = {
+      ARGO_MAX_HOME_MB: "3072",
+      SANDBOX_COMPUTER_PROFILE_URL: "http://operator.test/profile",
+    };
+    const answer = (profile: string | null) =>
+      vi.fn(async () => Response.json({ profile })) as unknown as typeof fetch;
+    const free = await workspaceSaveLimitsForUser("free-1", env, answer(null));
+    expect(free).toEqual({ ...WORKSPACE_SAVE_LIMITS, maxBytes: 3 * 1024 ** 3 });
+    expect(await paidPlanLiftsSaveCap("free-1", env, answer(null))).toBe(true);
+    expect(await workspaceSaveLimitsForUser("paid-1", env, answer("navigator"))).toEqual(
+      UNLIMITED_WORKSPACE_SAVE_LIMITS,
+    );
+    expect(await paidPlanLiftsSaveCap("paid-1", env, answer("navigator"))).toBe(false);
+  });
+
+  it("never caps anyone when the profile hook cannot answer", async () => {
+    const env = {
+      ARGO_MAX_HOME_MB: "3072",
+      SANDBOX_COMPUTER_PROFILE_URL: "http://operator.test/profile",
+    };
+    const down = vi.fn(async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+    expect(await workspaceSaveLimitsForUser("user-1", env, down)).toEqual(
+      UNLIMITED_WORKSPACE_SAVE_LIMITS,
+    );
+    expect(await paidPlanLiftsSaveCap("user-1", env, down)).toBe(false);
+  });
+
+  it("applies the configured cap to everyone when no profile hook is set", async () => {
+    expect(await workspaceSaveLimitsForUser("user-1", { ARGO_MAX_HOME_MB: "3072" })).toEqual({
+      ...WORKSPACE_SAVE_LIMITS,
+      maxBytes: 3 * 1024 ** 3,
+    });
   });
 });
 

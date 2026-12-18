@@ -13,17 +13,84 @@ export const UNLIMITED_WORKSPACE_SAVE_LIMITS: WorkspaceExportLimits = {
   maxFiles: 2_000_000,
 };
 
-/** The save limits for a user, raised for ids in `ARGO_UNLIMITED_STORAGE_USER_IDS`. */
-export function workspaceSaveLimitsForUser(
+const PLAN_CACHE_MS = 60_000;
+const planCache = new Map<string, { paid: boolean; until: number }>();
+
+/** The save cap for people without a paid plan: `ARGO_MAX_HOME_MB`, else the default. */
+function defaultSaveLimits(env: NodeJS.ProcessEnv): WorkspaceExportLimits {
+  const mb = Number(env.ARGO_MAX_HOME_MB);
+  return Number.isFinite(mb) && mb > 0
+    ? { ...WORKSPACE_SAVE_LIMITS, maxBytes: Math.floor(mb * 1024 ** 2) }
+    : WORKSPACE_SAVE_LIMITS;
+}
+
+/**
+ * Whether the deployment's computer profile hook gives this person a paid profile. Undefined
+ * when no hook is configured or it cannot answer; answers are reused briefly.
+ */
+async function hasPaidProfile(
+  userId: string,
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+): Promise<boolean | undefined> {
+  const hook = env.SANDBOX_COMPUTER_PROFILE_URL?.trim();
+  if (!hook) return undefined;
+  const cached = planCache.get(userId);
+  if (cached && cached.until > Date.now()) return cached.paid;
+  try {
+    const url = new URL(hook);
+    url.searchParams.set("userId", userId);
+    const token = env.SANDBOX_COMPUTER_PROFILE_TOKEN?.trim();
+    const res = await fetchImpl(url, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return undefined;
+    const body = (await res.json()) as { profile?: unknown };
+    const paid = typeof body.profile === "string" && body.profile.length > 0;
+    if (planCache.size > 1000) planCache.clear();
+    planCache.set(userId, { paid, until: Date.now() + PLAN_CACHE_MS });
+    return paid;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The save limits for a user. Ids in `ARGO_UNLIMITED_STORAGE_USER_IDS` and people the profile
+ * hook gives a paid profile save without the cap; everyone else gets `ARGO_MAX_HOME_MB`. A hook
+ * that cannot answer never caps anyone, so an outage cannot block a paid person's save.
+ */
+export async function workspaceSaveLimitsForUser(
   userId: string | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
-): WorkspaceExportLimits {
-  if (!userId) return WORKSPACE_SAVE_LIMITS;
+  fetchImpl: typeof fetch = fetch,
+): Promise<WorkspaceExportLimits> {
+  if (!userId) return defaultSaveLimits(env);
   const exempt = (env.ARGO_UNLIMITED_STORAGE_USER_IDS ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);
-  return exempt.includes(userId) ? UNLIMITED_WORKSPACE_SAVE_LIMITS : WORKSPACE_SAVE_LIMITS;
+  if (exempt.includes(userId)) return UNLIMITED_WORKSPACE_SAVE_LIMITS;
+  const paid = await hasPaidProfile(userId, env, fetchImpl);
+  if (paid === undefined && env.SANDBOX_COMPUTER_PROFILE_URL?.trim())
+    return UNLIMITED_WORKSPACE_SAVE_LIMITS;
+  return paid ? UNLIMITED_WORKSPACE_SAVE_LIMITS : defaultSaveLimits(env);
+}
+
+/** True when a paid plan would lift this person's save cap. */
+export async function paidPlanLiftsSaveCap(
+  userId: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  if (!userId) return false;
+  return (await hasPaidProfile(userId, env, fetchImpl)) === false;
+}
+
+/** Clears cached plan answers; for tests. */
+export function resetSavePlanCache(): void {
+  planCache.clear();
 }
 
 const browserDirectories = [

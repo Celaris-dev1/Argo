@@ -371,7 +371,7 @@ export async function checkpointComputerWorkspace(
   try {
     const resolvedSaveLimits =
       saveLimits ??
-      workspaceSaveLimitsForUser(
+      (await workspaceSaveLimitsForUser(
         record
           ? (
               await record.prisma.computer.findFirst({
@@ -380,7 +380,7 @@ export async function checkpointComputerWorkspace(
               })
             )?.userId
           : undefined,
-      );
+      ));
     const limits = await withinFreeDisk(resolvedSaveLimits, staging.path);
     const copied = { bytes: 0, files: 0, unchecked: 0 };
     // Other saves share the volume, so free space is checked again as the disk use grows.

@@ -253,11 +253,11 @@ describe("live page helper snapshot limits", () => {
       `<header>${links(100, "nav")}</header><main><button data-rect="0,100,10,10">Choose year</button></main>`,
     );
     const snap = browser.snapshot();
-    expect(snap.elements).toHaveLength(80);
-    expect(snap.tree).toContain("[controls: showing 80 of 101]");
-    // Page order is kept, and the button after 100 menu links is among the 80.
+    expect(snap.elements).toHaveLength(60);
+    expect(snap.tree).toContain("[controls: showing 60 of 101]");
+    // Page order is kept, and the button after 100 menu links is among the 60.
     expect(snap.elements.map((el) => el.name)).toContain("Choose year");
-    expect(snap.elements.findIndex((el) => el.name === "Choose year")).toBe(79);
+    expect(snap.elements.findIndex((el) => el.name === "Choose year")).toBe(59);
   });
 
   it("puts an open dialog or popup before the page and what is on screen before what is not", () => {
@@ -276,12 +276,12 @@ describe("live page helper snapshot limits", () => {
     const { browser } = installPageHelper(
       `<div id="cookie-banner">${Array.from({ length: 40 }, (_, i) => `<button>Cookie ${i}</button>`).join("")}</div>
        <div tabindex="-1">Wrapper text <button>Inside</button></div>
-       ${Array.from({ length: 60 }, (_, i) => `<button>Main ${i}</button>`).join("")}`,
+       ${Array.from({ length: 45 }, (_, i) => `<button>Main ${i}</button>`).join("")}`,
     );
     const snap = browser.snapshot();
     const names = snap.elements.map((el) => el.name);
-    expect(names).toContain("Main 59");
-    expect(names.filter((name) => name.startsWith("Cookie"))).toHaveLength(80 - 61);
+    expect(names).toContain("Main 44");
+    expect(names.filter((name) => name.startsWith("Cookie"))).toHaveLength(60 - 46);
     expect(names.some((name) => name.startsWith("Wrapper"))).toBe(false);
   });
 
@@ -652,9 +652,9 @@ describe("what the model reads of a dense page", () => {
     const { browser } = installPageHelper(`<h1>Returns</h1>${rows}${buttons}`);
     const { text, details, result, full } = asRead(browser.snapshot());
     expect(text.length).toBeLessThanOrEqual(12_000);
-    // Sent whole, the same page is over the limit and the generic shortener cuts the middle of its tree.
-    expect(JSON.stringify(result).length).toBeGreaterThan(12_000);
-    expect(full).toContain("omitted evidence is unavailable");
+    // The snapshot budget keeps even the whole result under the limit, so nothing is cut from its middle.
+    expect(JSON.stringify(result).length).toBeLessThanOrEqual(12_000);
+    expect(full).not.toContain("omitted evidence");
     expect(text).not.toContain("omitted evidence");
     const tree = (JSON.parse(text) as { tree: string }).tree;
     // The notices open the tree, ahead of anything that could be cut.
