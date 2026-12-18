@@ -210,7 +210,10 @@ describe("midTaskMessagePrompt", () => {
       prompt.startsWith("The person sent this while you were working:\n\nStill working?\n\n"),
     ).toBe(true);
     expect(prompt).toContain("message_user before any other command");
-    expect(prompt).toContain("If they asked you to stop, pause, or drop the task, stop now");
+    expect(prompt).toContain(
+      "If they asked you to stop, pause, or drop the task, or just want to talk, use stop",
+    );
+    expect(prompt).toContain("set after to stop or continue");
     expect(prompt).toContain("follow the new plan");
   });
 

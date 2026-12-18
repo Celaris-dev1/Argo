@@ -299,6 +299,8 @@ async function onSteered(ctx: RunContext, event: RuntimeEvent<"steered">) {
   const { reply } = ctx.state;
   reply.assistantTurnBreakPending = true;
   if (!event.fromRunUser) return;
+  // A new message from the person lifts an earlier stop; the bot answers this one afresh.
+  reply.stoppedForPerson = false;
   // A question still deserves an answer after the narration-reset cap is used up.
   reply.steeringReplyPending = true;
   reply.replyFirstRefusals = 0;

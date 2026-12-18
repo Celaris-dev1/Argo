@@ -75,7 +75,7 @@ import { observedPiStream } from "./pi-usage.js";
 import { newRunPlan, planDriftPrompt } from "./run-plan.js";
 import type { RuntimeContextDecision } from "./runtime-context.js";
 import { createRuntimeContextPolicy } from "./runtime-context.js";
-import { deliverFinishedShells } from "./shell-command-stream.js";
+import { deliverFinishedShells, deliverFinishedSubagents } from "./shell-command-stream.js";
 import {
   restoreTurnCheckpoint,
   serializeTurnCheckpoint,
@@ -263,6 +263,7 @@ export class PiAgentRuntime implements AgentRuntime {
           depth: 0,
           pausePending: false,
           pendingShells: [],
+          pendingSubagents: [],
         };
         resumeHost = host;
         const tools = toAgentTools(toolDefs, host);
@@ -475,6 +476,12 @@ export class PiAgentRuntime implements AgentRuntime {
                 });
               },
               host.pendingShells,
+              turn,
+              turnSignal,
+            );
+            await deliverFinishedSubagents(
+              (text) => agent.followUp({ role: "user", content: text, timestamp: Date.now() }),
+              host.pendingSubagents,
               turn,
               turnSignal,
             );

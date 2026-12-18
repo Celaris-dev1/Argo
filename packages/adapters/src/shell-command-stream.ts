@@ -79,6 +79,41 @@ export async function deliverFinishedShells(
   followUp(texts.map((result) => formatFinishedShellCommand(result)).join("\n\n"));
 }
 
+/**
+ * After the bot has answered the person, wait for helper agents it left working and hand
+ * it their results. The turn that set a helper aside is skipped, so the reply comes first.
+ */
+export async function deliverFinishedSubagents(
+  followUp: (text: string) => void,
+  pending: Array<Promise<string>>,
+  turn: { toolResults: Array<{ toolName?: string; details?: unknown }> },
+  signal?: AbortSignal,
+): Promise<void> {
+  if (pending.length === 0) return;
+  const setAsideNow = turn.toolResults.some(
+    (result) =>
+      result.toolName === "run_subagent" &&
+      (result.details as { backgrounded?: unknown } | undefined)?.backgrounded === true,
+  );
+  if (setAsideNow) return;
+  const batch = pending.splice(0, pending.length);
+  const results = await Promise.all(
+    batch.map((completion) =>
+      signal?.aborted
+        ? undefined
+        : Promise.race([
+            completion,
+            new Promise<undefined>((resolve) =>
+              signal?.addEventListener("abort", () => resolve(undefined), { once: true }),
+            ),
+          ]),
+    ),
+  );
+  const texts = results.filter((text): text is string => text !== undefined);
+  if (texts.length === 0) return;
+  followUp(texts.map((text) => `${automated("Helper agent finished.")}\n${text}`).join("\n\n"));
+}
+
 function turnReturnedRunningShell(turn: {
   toolResults: Array<{ toolName?: string; details?: unknown }>;
 }): boolean {

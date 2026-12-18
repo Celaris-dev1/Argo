@@ -88,6 +88,8 @@ export interface ReplyState {
   steeringReplyPending: boolean;
   /** Commands turned away because the person's mid-task message was still unanswered. */
   replyFirstRefusals: number;
+  /** The bot answered the person's mid-task message without choosing to go on: no more commands. */
+  stoppedForPerson: boolean;
   steeringResets: number;
   lastSteeringResetAt: number;
   /**
