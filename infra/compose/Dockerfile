@@ -53,12 +53,13 @@ RUN ARGO_ALLOW_DEV_SECRETS=1 pnpm --filter @argo/web build
 RUN find apps/mobile apps/desktop apps/www -mindepth 1 -maxdepth 1 ! -name package.json -exec rm -rf {} + \
   && rm -rf node_modules/.cache apps/*/node_modules/.cache apps/web/node_modules/.vite .turbo
 # The API and worker run esbuild bundles and the web app serves its built dist, so linters, the
-# task runner, the native-mobile toolchain, Prisma Studio and frontend-only libraries never load
-# at runtime. Dropping them and dependency source maps keeps app hosts' disks from filling.
+# task runner, the native-mobile toolchain and frontend-only libraries never load at runtime.
+# Dropping them and dependency source maps keeps app hosts' disks from filling. Prisma's
+# studio-core and dev packages stay: the migrate command loads them when it starts.
 RUN cd node_modules/.pnpm \
   && rm -rf @biomejs+* @turbo+* turbo@* hermes-* react-native@* @react-native+* expo* metro* \
-    @typescript+typescript-linux-* @prisma+studio-core@* mermaid@* lucide-react@* \
-    *-musl@* *linuxmusl* prettier@* typescript@* @types+* @expo+* @prisma+dev@* @electric-sql+pglite* \
+    @typescript+typescript-linux-* mermaid@* lucide-react@* \
+    *-musl@* *linuxmusl* prettier@* typescript@* @types+* @expo+* @electric-sql+pglite* \
   && find . -name '*.map' -type f -delete \
   && find /app/node_modules /app/apps /app/packages -xtype l -delete 2>/dev/null; true
 
