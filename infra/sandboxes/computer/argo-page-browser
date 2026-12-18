@@ -872,14 +872,14 @@ EVAL_HELPERS = r"""
     return window.getComputedStyle(el).cursor === "pointer"
       && (!el.parentElement || window.getComputedStyle(el.parentElement).cursor !== "pointer");
   }
-  const MAX_CONTROLS = 80;
+  const MAX_CONTROLS = 60;
   const MAX_OPTIONS = 100;
   const MAX_OPTION_TEXT = 80;
   // The snapshot goes to the model whole, in one piece of at most 12,000 characters, or the tool
   // result shortener cuts out its middle. So the control list and the page text share a budget,
   // measured as the page text and control lines will be sent (with their line breaks escaped).
-  const TREE_BUDGET = 10000;
-  const CONTROLS_BUDGET = 5500;
+  const TREE_BUDGET = 7000;
+  const CONTROLS_BUDGET = 4000;
   const MIN_TEXT = 1500;
   const MAX_NAME = 100;
   const MAX_VALUE = 100;
@@ -1559,7 +1559,7 @@ def upload(client: CdpClient, session_id: str, ref: str, files: list[str],
         client.call("Runtime.releaseObject", {"objectId": object_id}, session_id=session_id)
 
 
-SETTLE_SECONDS = 3.0
+SETTLE_SECONDS = 2.0
 
 
 def wait_for_settle(client: CdpClient, session_id: str, seconds: float | None = None) -> bool:
@@ -1598,7 +1598,7 @@ def wait_for_settle(client: CdpClient, session_id: str, seconds: float | None = 
 ACTION_QUIET_SECONDS = 0.12
 # The most an action's result waits for its requests and the snapshot after them together. An action
 # that leaves the page for another document waits as long as a snapshot does (SETTLE_SECONDS).
-ACTION_WAIT_SECONDS = 2.0
+ACTION_WAIT_SECONDS = 1.5
 # A request begun this soon after one of the action's finished is set off by its answer.
 ACTION_FOLLOW_SECONDS = 0.03
 # Page changes later than this after the action's last step or request do not hold the result back, so

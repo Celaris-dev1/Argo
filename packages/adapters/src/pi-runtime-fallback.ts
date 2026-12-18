@@ -240,6 +240,32 @@ function lengthRecovery(
   return lower ? { thinkingLevel: lower } : undefined;
 }
 
+const BROWSER_STEP_TOOLS = new Set(["browser_navigate", "browser_snapshot", "browser_act"]);
+const BROWSER_STEP_THINKING: ModelThinkingLevel = "low";
+
+/**
+ * The turn after a page browser step mostly picks the next click on a page it can already read,
+ * so it thinks at most at a low level: a model's full thinking budget costs seconds every step.
+ */
+export function browserStepThinking(
+  context: Context,
+  target: Pick<RuntimeModelTarget, "model">,
+  thinkingLevel: ModelThinkingLevel,
+): ModelThinkingLevel {
+  if (thinkingLevel === "off") return thinkingLevel;
+  const cap = LOWEST_FIRST_THINKING_LEVELS.indexOf(BROWSER_STEP_THINKING);
+  if (LOWEST_FIRST_THINKING_LEVELS.indexOf(thinkingLevel) <= cap) return thinkingLevel;
+  const last = context.messages.at(-1);
+  if (last?.role !== "toolResult" || !BROWSER_STEP_TOOLS.has(last.toolName) || last.isError) {
+    return thinkingLevel;
+  }
+  const supported = getSupportedThinkingLevels(target.model);
+  return (
+    LOWEST_FIRST_THINKING_LEVELS.slice(0, cap + 1).findLast((level) => supported.includes(level)) ??
+    thinkingLevel
+  );
+}
+
 function contextImageCount(context: Context): number {
   return context.messages.reduce((total, message) => {
     if (!("content" in message) || !Array.isArray(message.content)) return total;
@@ -533,7 +559,7 @@ export function fallbackAwareModelStream(
       let sawVisibleOutput = false;
       let restart = false;
       let stream: AssistantMessageEventStream;
-      const thinkingLevel =
+      const configuredThinking =
         thinkingOverride ??
         (target.model.reasoning
           ? thinkingLevelFor(
@@ -543,6 +569,10 @@ export function fallbackAwareModelStream(
                 state.request.model.thinkingLevel,
             )
           : "off");
+      const thinkingLevel = thinkingOverride
+        ? configuredThinking
+        : browserStepThinking(context, target, configuredThinking);
+      const browserStepCapped = thinkingLevel !== configuredThinking;
       const sentTarget = outputBudget ? withOutputBudget(target, outputBudget) : target;
       const sentMaxTokens = resolveCompletionMaxTokens(
         sentTarget.model.maxTokens,
@@ -560,7 +590,7 @@ export function fallbackAwareModelStream(
           // With backups the switch replaces the SDK's retry, so a hung model is not waited on twice.
           state.request.fallbackModels?.length
             ? { ...attemptOptions, apiKey, reasoning, maxRetries: 0 }
-            : thinkingOverride
+            : thinkingOverride || browserStepCapped
               ? { ...attemptOptions, reasoning }
               : attemptOptions,
         );
