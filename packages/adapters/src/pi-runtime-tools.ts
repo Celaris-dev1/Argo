@@ -551,9 +551,18 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
             })();
             const outcome = UNINTERRUPTIBLE_TOOLS.has(tool.name)
               ? await work
-              : await untilInterrupted(host, work);
+              : await untilInterrupted(host, work, INTERRUPT_POLL_MS, {
+                  // A stopped run still waits for its helper to wind down.
+                  ignoreStop: tool.name === "run_subagent",
+                });
             if (outcome === STOPPED) host.signal.throwIfAborted();
-            result = outcome === STEERED ? steeredToolResult() : outcome;
+            if (outcome === STEERED && tool.name === "run_subagent") {
+              // The helper keeps working; its answer is handed over after the bot replies.
+              host.pendingSubagents.push(work.then(agentToolResultText, errorText));
+              result = backgroundedSubagentResult();
+            } else {
+              result = outcome === STEERED ? steeredToolResult() : outcome;
+            }
             if (VERBATIM_TOOL_RESULTS.has(tool.name)) return result as AgentToolResult<unknown>;
             return boundAgentToolResult(result as AgentToolResult<unknown>);
           } catch (error) {
@@ -593,14 +602,13 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
   };
 }
 
-// Interactive calls pause the run themselves and return at once; helper agents stop with the
-// run and settle their own work.
+// Interactive calls pause the run themselves and return at once. A helper agent the person
+// interrupts keeps working, and its result is delivered after the reply.
 const UNINTERRUPTIBLE_TOOLS = new Set([
   "ask_user",
   "request_takeover",
   "request_secret",
   "message_user",
-  "run_subagent",
 ]);
 const INTERRUPT_POLL_MS = 2_000;
 const STOPPED = Symbol("stopped");
@@ -614,6 +622,7 @@ export async function untilInterrupted<T>(
   host: Pick<ToolHost, "signal" | "depth" | "request">,
   work: Promise<T>,
   pollMs = INTERRUPT_POLL_MS,
+  options: { ignoreStop?: boolean } = {},
 ): Promise<T | typeof STOPPED | typeof STEERED> {
   const waiting = host.depth === 0 ? host.request.steeringWaiting : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -623,15 +632,16 @@ export async function untilInterrupted<T>(
     resolveInterrupt = resolve;
   });
   const onAbort = () => resolveInterrupt(STOPPED);
-  if (host.signal.aborted) return STOPPED;
-  host.signal.addEventListener("abort", onAbort, { once: true });
+  if (host.signal.aborted && !options.ignoreStop) return STOPPED;
+  if (!options.ignoreStop) host.signal.addEventListener("abort", onAbort, { once: true });
   const poll = () => {
     timer = setTimeout(async () => {
       if (settled) return;
       const steered = await waiting?.().catch(() => false);
       if (settled) return;
-      if (steered) resolveInterrupt(STEERED);
-      else poll();
+      // A stopped run waits for its helper instead of setting it aside.
+      if (steered && !host.signal.aborted) resolveInterrupt(STEERED);
+      else if (!host.signal.aborted) poll();
     }, pollMs);
   };
   if (waiting) poll();
@@ -656,6 +666,34 @@ function steeredToolResult(): AgentToolResult<unknown> {
     ],
     details: { interrupted: true },
   };
+}
+
+function backgroundedSubagentResult(): AgentToolResult<unknown> {
+  return {
+    content: [
+      {
+        type: "text",
+        text: "Still working: the person sent a new message, so the helper keeps going in the background. Answer them now; its result arrives when it finishes.",
+      },
+    ],
+    details: { backgrounded: true },
+  };
+}
+
+function agentToolResultText(result: unknown): string {
+  const content = (result as { content?: Array<{ type?: string; text?: string }> } | undefined)
+    ?.content;
+  const text = Array.isArray(content)
+    ? content
+        .filter((item) => item.type === "text" && item.text)
+        .map((item) => item.text)
+        .join("\n")
+    : "";
+  return text || "The helper finished without a result.";
+}
+
+function errorText(error: unknown): string {
+  return `The helper failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 function isAgentToolExecutionResult(result: unknown): result is AgentToolExecutionResult {
@@ -757,6 +795,8 @@ export interface ToolHost {
   captureCheckpoint?: (toolCallId: string, executionId: string) => Promise<void>;
   /** Shell commands that returned output and are still running. */
   pendingShells: Array<Promise<FinishedShellCommand>>;
+  /** Helper agents left working when the person wrote; their results follow after the reply. */
+  pendingSubagents: Array<Promise<string>>;
 }
 
 export function toolCallBudgetExceededMessage(limit: number) {

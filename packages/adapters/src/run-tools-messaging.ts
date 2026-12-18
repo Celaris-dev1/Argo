@@ -104,6 +104,14 @@ export const messagingTools: ToolHandlers = {
     await publishMessage(deps, run, "bot", [{ kind: "text", text }], true, nextProgressNonce(ctx));
     reply.midTurnUserTexts.push(text);
     reply.publishedMidTurnUserMessage = true;
+    // Answering a mid-task message pauses the task unless the bot chose to go on.
+    if (answering && args.after !== "continue") {
+      reply.stoppedForPerson = true;
+      return call.finish({
+        ok: true,
+        note: "Sent. The task is paused for the person: end your turn now without another command.",
+      });
+    }
     return call.finish(
       truncated
         ? {

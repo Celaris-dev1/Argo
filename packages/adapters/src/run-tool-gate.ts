@@ -141,6 +141,10 @@ const REPLY_FIRST_REFUSALS_MAX = 2;
  */
 export function replyFirstRefusal(ctx: RunContext, name: string): string | undefined {
   const { reply } = ctx.state;
+  // Code, not the prompt, holds a stop: some models answer "stopping" and keep going.
+  if (reply.stoppedForPerson && name !== "message_user") {
+    return "Not run: you answered the person without choosing to continue, so the task is paused. End your turn now with a short reply; they will say when to go on.";
+  }
   if (!reply.steeringReplyPending || name === "message_user") return undefined;
   if (reply.replyFirstRefusals >= REPLY_FIRST_REFUSALS_MAX) return undefined;
   if (!ctx.tools.offered.some((tool) => tool.name === "message_user")) return undefined;

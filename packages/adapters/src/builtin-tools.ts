@@ -626,6 +626,12 @@ export const builtinAgentTools: ConnectorTool[] = [
             description:
               "Short user-visible update, not the final answer \u2014 longer text is silently truncated.",
           },
+          after: {
+            type: "string",
+            enum: ["continue", "stop"],
+            description:
+              "Only when answering a message the person sent while you worked. stop if they asked you to stop, pause, wait or just talk; continue only if their message fits the task. Leaving it out stops.",
+          },
         },
         required: ["message"],
       };

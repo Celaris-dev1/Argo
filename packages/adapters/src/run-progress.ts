@@ -46,6 +46,7 @@ export async function createReplyState(
     progressBudgetStart: 0,
     steeringReplyPending: false,
     replyFirstRefusals: 0,
+    stoppedForPerson: false,
     steeringResets: 0,
     lastSteeringResetAt: Number.NEGATIVE_INFINITY,
     workingNotes: [],

@@ -3,6 +3,7 @@ import { automated } from "./automated-messages.js";
 import { TOOL_RESULT_TEXT_LIMIT } from "./pi-runtime-limits.js";
 import {
   deliverFinishedShells,
+  deliverFinishedSubagents,
   formatFinishedShellCommand,
   isRunningShellCommand,
   observeShellCommand,
@@ -383,5 +384,37 @@ describe("formatFinishedShellCommand", () => {
     expect(body).not.toMatch(LONE_SURROGATE);
     expect(body.startsWith("a😀")).toBe(true);
     expect(body.endsWith("😀b")).toBe(true);
+  });
+});
+
+describe("deliverFinishedSubagents", () => {
+  const setAside = { toolResults: [{ toolName: "run_subagent", details: { backgrounded: true } }] };
+  const later = { toolResults: [{ toolName: "message_user", details: { ok: true } }] };
+
+  it("lets the reply come first, then hands over the helper's result", async () => {
+    const followUps: string[] = [];
+    const pending = [Promise.resolve("found 3 matches")];
+    await deliverFinishedSubagents((text) => followUps.push(text), pending, setAside);
+    expect(followUps).toEqual([]);
+    expect(pending).toHaveLength(1);
+    await deliverFinishedSubagents((text) => followUps.push(text), pending, later);
+    expect(pending).toHaveLength(0);
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]).toContain("Helper agent finished.");
+    expect(followUps[0]).toContain("found 3 matches");
+  });
+
+  it("stops waiting when the run is stopped", async () => {
+    const followUps: string[] = [];
+    const controller = new AbortController();
+    const delivering = deliverFinishedSubagents(
+      (text) => followUps.push(text),
+      [new Promise<string>(() => undefined)],
+      later,
+      controller.signal,
+    );
+    controller.abort();
+    await delivering;
+    expect(followUps).toEqual([]);
   });
 });
