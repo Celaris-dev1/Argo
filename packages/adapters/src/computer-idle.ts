@@ -28,6 +28,7 @@ import { activeCodingAgent } from "./coding-agent-activity.js";
 import { expireComputerControl, hasActiveComputerControl } from "./computer-control.js";
 import { screenLeaseIdForRun, toComputerRef } from "./computer-lifecycle.js";
 import { checkpointComputerWorkspace } from "./computer-workspace.js";
+import { paidPlanLiftsSaveCap } from "./workspace-save-policy.js";
 import {
   CachedHomeStaleError,
   HomeSaveConflictError,
@@ -981,16 +982,26 @@ async function announceSuspended(
 /** System notes reach users and the bot through the existing thread history. */
 async function announceUnsavedHome(
   deps: { prisma: PrismaClient; events: ThreadEvents },
-  computer: { id: string; spaceId: string; homeRevisionAt: Date | null; runningSince: Date | null },
+  computer: {
+    id: string;
+    spaceId: string;
+    userId: string | null;
+    homeRevisionAt: Date | null;
+    runningSince: Date | null;
+  },
   error: WorkspaceTooLargeError,
 ): Promise<void> {
+  const upgrade =
+    error.limit === "bytes" && (await paidPlanLiftsSaveCap(computer.userId))
+      ? " Paid plans save without this limit."
+      : "";
   // A successful save or a new runtime starts a new episode. The unique message nonce also
   // deduplicates retries across workers; the message and its event commit together.
   await postComputerNote(
     deps,
     computer,
     `computer-unsaved:${computer.id}:${computer.runningSince?.toISOString() ?? ""}:${computer.homeRevisionAt?.toISOString() ?? ""}:${error.limit}`,
-    `${error.message}. It will keep running unsaved. Remove large files or files you no longer need so it can be saved.`,
+    `${error.message}. It will keep running unsaved. Remove large files or files you no longer need so it can be saved.${upgrade}`,
   );
 }
 
