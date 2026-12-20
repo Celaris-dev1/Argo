@@ -89,3 +89,14 @@ export function interruptOnSteering(
   })();
   return out;
 }
+
+/** The words of a message_user call the model is still writing, once there are enough to show. */
+export function liveMessageUserText(
+  partial: AssistantMessage,
+  contentIndex: number,
+): string | undefined {
+  const block = partial.content[contentIndex];
+  if (block?.type !== "toolCall" || block.name !== "message_user") return undefined;
+  const message = (block.arguments as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" && message.trim().length >= 12 ? message.trim() : undefined;
+}

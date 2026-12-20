@@ -1,7 +1,7 @@
 import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { describe, expect, it } from "vitest";
-import { interruptOnSteering } from "./pi-runtime-interrupt.js";
+import { interruptOnSteering, liveMessageUserText } from "./pi-runtime-interrupt.js";
 
 const model = { api: "openai-completions", provider: "test", id: "m" } as Model<string>;
 
@@ -77,5 +77,30 @@ describe("interruptOnSteering", () => {
       { waiting: async () => false, onInterrupt: async () => undefined, pollMs: 2 },
     );
     expect(await stream.result()).toBe(done);
+  });
+});
+
+describe("liveMessageUserText", () => {
+  it("returns the words of a message_user call being written", () => {
+    const p = partial([
+      {
+        type: "toolCall",
+        id: "t",
+        name: "message_user",
+        arguments: { message: "Found the bug, fixing it now" },
+      },
+    ]);
+    expect(liveMessageUserText(p, 0)).toBe("Found the bug, fixing it now");
+  });
+
+  it("ignores other tools and fragments too short to read", () => {
+    const other = partial([
+      { type: "toolCall", id: "t", name: "bash", arguments: { message: "long enough text here" } },
+    ]);
+    const short = partial([
+      { type: "toolCall", id: "t", name: "message_user", arguments: { message: "Fou" } },
+    ]);
+    expect(liveMessageUserText(other, 0)).toBeUndefined();
+    expect(liveMessageUserText(short, 0)).toBeUndefined();
   });
 });
