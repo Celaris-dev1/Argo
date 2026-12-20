@@ -868,14 +868,13 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         // choice (bot override or the member's main model) with no backups of
         // its own gets them too: a silent chosen model otherwise holds the
         // reply for minutes. A pinned run keeps exactly what it asked for.
-        const deploymentBackups =
-          !run.modelPinned
-            ? deploymentModelRole("main", {
-                settings,
-                deployment: runDeployment,
-                env: process.env,
-              }).backups
-            : [];
+        const deploymentBackups = !run.modelPinned
+          ? deploymentModelRole("main", {
+              settings,
+              deployment: runDeployment,
+              env: process.env,
+            }).backups
+          : [];
         const loadBackups = () =>
           Promise.resolve(
             scripted ? [] : mainModel.backups.length ? mainModel.backups : deploymentBackups,
