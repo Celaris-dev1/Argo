@@ -2,6 +2,9 @@ import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
 const PAUSED_TEXT = "[Paused here: the person sent a new message.]";
+const STALLED_TEXT = "[The model stopped responding here.]";
+/** A stream that goes quiet this long after it started answering has stalled; end it so the run can move on. */
+export const STREAM_IDLE_MS = 45_000;
 
 /**
  * Ends a model response early when the run's person writes, so their message is read within
@@ -16,10 +19,10 @@ export function interruptOnSteering(
     waiting?: () => Promise<boolean>;
     onInterrupt: () => Promise<void>;
     pollMs?: number;
+    idleMs?: number;
   },
 ): AssistantMessageEventStream {
-  const { waiting, onInterrupt, pollMs = 1_500 } = options;
-  if (!waiting) return start(options.signal ?? new AbortController().signal);
+  const { waiting, onInterrupt, pollMs = 1_500, idleMs = STREAM_IDLE_MS } = options;
   const controller = new AbortController();
   const signal = options.signal
     ? AbortSignal.any([options.signal, controller.signal])
@@ -29,12 +32,20 @@ export function interruptOnSteering(
   let partial: AssistantMessage | undefined;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
 
-  const cut = async () => {
+  const cut = async (stalled = false) => {
     finished = true;
-    await onInterrupt().catch(() => undefined);
+    clearTimeout(idle);
+    clearTimeout(timer);
+    if (!stalled) await onInterrupt().catch(() => undefined);
     controller.abort();
-    const text = (partial?.content ?? []).filter((block) => block.type === "text");
+    // Keep what was written, including the words of a half-written message to the person.
+    const text = (partial?.content ?? []).flatMap((block, index) => {
+      if (block.type === "text") return [block];
+      const live = partial ? liveMessageUserText(partial, index) : undefined;
+      return live ? [{ type: "text" as const, text: live }] : [];
+    });
     const message: AssistantMessage = {
       role: "assistant",
       api: partial?.api ?? model.api,
@@ -49,14 +60,22 @@ export function interruptOnSteering(
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
       timestamp: partial?.timestamp ?? Date.now(),
-      content: text.length ? text : [{ type: "text", text: PAUSED_TEXT }],
+      content: text.length ? text : [{ type: "text", text: stalled ? STALLED_TEXT : PAUSED_TEXT }],
       stopReason: "stop",
     };
     out.push({ type: "done", reason: "stop", message });
     out.end(message);
   };
 
+  const armIdle = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      if (!finished && !signal.aborted) void cut(true);
+    }, idleMs);
+  };
+
   const poll = () => {
+    if (!waiting) return;
     timer = setTimeout(async () => {
       if (finished || signal.aborted) return;
       const steered = await waiting().catch(() => false);
@@ -72,6 +91,7 @@ export function interruptOnSteering(
       for await (const event of inner) {
         if (finished) return;
         if ("partial" in event) partial = event.partial;
+        armIdle();
         out.push(event);
         if (event.type === "done" || event.type === "error") {
           finished = true;
@@ -81,6 +101,7 @@ export function interruptOnSteering(
       }
     } finally {
       clearTimeout(timer);
+      clearTimeout(idle);
       if (!finished) {
         finished = true;
         out.end(await inner.result());
