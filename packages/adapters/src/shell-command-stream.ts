@@ -70,13 +70,17 @@ export async function deliverFinishedShells(
   pending: Array<Promise<FinishedShellCommand>>,
   turn: { toolResults: Array<{ toolName?: string; details?: unknown }> },
   signal?: AbortSignal,
-): Promise<void> {
-  if (pending.length === 0 || turnReturnedRunningShell(turn)) return;
+  steered?: () => Promise<boolean>,
+): Promise<boolean> {
+  if (pending.length === 0 || turnReturnedRunningShell(turn)) return false;
+  // A message from the person goes first; the commands stay pending for a later turn.
+  if (steered && (await steeredBeforeSettled(pending, steered, signal))) return true;
   const batch = pending.splice(0, pending.length);
   const results = await Promise.all(batch.map((completion) => finishOrAbort(completion, signal)));
   const texts = results.filter((result): result is FinishedShellCommand => result !== undefined);
-  if (texts.length === 0) return;
-  followUp(texts.map((result) => formatFinishedShellCommand(result)).join("\n\n"));
+  if (texts.length > 0)
+    followUp(texts.map((result) => formatFinishedShellCommand(result)).join("\n\n"));
+  return false;
 }
 
 /**
@@ -88,14 +92,16 @@ export async function deliverFinishedSubagents(
   pending: Array<Promise<string>>,
   turn: { toolResults: Array<{ toolName?: string; details?: unknown }> },
   signal?: AbortSignal,
-): Promise<void> {
-  if (pending.length === 0) return;
+  steered?: () => Promise<boolean>,
+): Promise<boolean> {
+  if (pending.length === 0) return false;
   const setAsideNow = turn.toolResults.some(
     (result) =>
       result.toolName === "run_subagent" &&
       (result.details as { backgrounded?: unknown } | undefined)?.backgrounded === true,
   );
-  if (setAsideNow) return;
+  if (setAsideNow) return false;
+  if (steered && (await steeredBeforeSettled(pending, steered, signal))) return true;
   const batch = pending.splice(0, pending.length);
   const results = await Promise.all(
     batch.map((completion) =>
@@ -110,8 +116,35 @@ export async function deliverFinishedSubagents(
     ),
   );
   const texts = results.filter((text): text is string => text !== undefined);
-  if (texts.length === 0) return;
-  followUp(texts.map((text) => `${automated("Helper agent finished.")}\n${text}`).join("\n\n"));
+  if (texts.length > 0)
+    followUp(texts.map((text) => `${automated("Helper agent finished.")}\n${text}`).join("\n\n"));
+  return false;
+}
+
+/**
+ * Waits for pending background work, checking for a new message from the person every poll.
+ * True when a message arrived first; the work is left pending, untouched.
+ */
+export async function steeredBeforeSettled(
+  pending: Array<Promise<unknown>>,
+  steered: () => Promise<boolean>,
+  signal?: AbortSignal,
+  pollMs = 1_500,
+): Promise<boolean> {
+  let done = false;
+  const settled = Promise.allSettled([...pending]).then(() => false);
+  const poll = (async () => {
+    while (!done && !signal?.aborted) {
+      if (await steered().catch(() => false)) return true;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+    return false;
+  })();
+  try {
+    return await Promise.race([settled, poll.then((hit) => (hit ? true : settled))]);
+  } finally {
+    done = true;
+  }
 }
 
 function turnReturnedRunningShell(turn: {

@@ -2,6 +2,7 @@ import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { describe, expect, it } from "vitest";
 import { interruptOnSteering, liveMessageUserText } from "./pi-runtime-interrupt.js";
+import { steeredBeforeSettled } from "./shell-command-stream.js";
 
 const model = { api: "openai-completions", provider: "test", id: "m" } as Model<string>;
 
@@ -102,5 +103,19 @@ describe("liveMessageUserText", () => {
     ]);
     expect(liveMessageUserText(other, 0)).toBeUndefined();
     expect(liveMessageUserText(short, 0)).toBeUndefined();
+  });
+});
+
+describe("steeredBeforeSettled", () => {
+  it("returns true when the person writes before background work ends, leaving it pending", async () => {
+    let calls = 0;
+    const never = new Promise(() => undefined);
+    const hit = await steeredBeforeSettled([never], async () => ++calls >= 2, undefined, 2);
+    expect(hit).toBe(true);
+  });
+
+  it("returns false when the work finishes first", async () => {
+    const hit = await steeredBeforeSettled([Promise.resolve(1)], async () => false, undefined, 2);
+    expect(hit).toBe(false);
   });
 });
