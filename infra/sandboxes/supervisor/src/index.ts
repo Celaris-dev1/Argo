@@ -502,7 +502,10 @@ app.post("/computers/:id/exec", async (c) => {
     );
   const cleanup = isCleanupCommand(body.argv);
   // The space id was checked against the container's identity above.
-  const unlimitedStorage = hasUnlimitedHomeStorage(c.req.header("x-argo-space-id"));
+  // The caller is authenticated, so its word that this person's storage is uncapped is trusted.
+  const unlimitedStorage =
+    c.req.header("x-argo-unlimited-storage") === "1" ||
+    hasUnlimitedHomeStorage(c.req.header("x-argo-space-id"));
   if (cleanup) {
     forgetHomeStorage(id);
   } else if (!unlimitedStorage) {

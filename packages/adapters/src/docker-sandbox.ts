@@ -33,7 +33,11 @@ import {
 } from "./computer-support.js";
 import { sandboxCommandArgv } from "./sandbox-command-environment.js";
 import { readBodyCapped, withAbort } from "./web-ssrf.js";
-import { shouldSkipPortableWorkspaceFile } from "./workspace-save-policy.js";
+import {
+  shouldSkipPortableWorkspaceFile,
+  UNLIMITED_WORKSPACE_SAVE_LIMITS,
+  workspaceSaveLimitsForUser,
+} from "./workspace-save-policy.js";
 
 export const MAX_SANDBOX_ERROR_RESPONSE_BYTES = 8 * 1024;
 export const MAX_SANDBOX_SUCCESS_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -275,9 +279,17 @@ export class DockerSandboxProvider implements SandboxProvider {
     context: AdapterContext,
   ): AsyncIterable<ProcessEvent> {
     const timeoutMs = boundedSandboxCommandTimeoutMs(request.timeoutMs);
+    // A person whose saves are uncapped is not held to the home storage cap in any space.
+    const unlimited =
+      (await workspaceSaveLimitsForUser(context.userId)).maxBytes >=
+      UNLIMITED_WORKSPACE_SAVE_LIMITS.maxBytes;
     const res = await fetch(this.url(`/computers/${computer.id}/exec`), {
       method: "POST",
-      headers: { ...this.headers(context, computer.botId), "content-type": "application/json" },
+      headers: {
+        ...this.headers(context, computer.botId),
+        ...(unlimited ? { "x-argo-unlimited-storage": "1" } : {}),
+        "content-type": "application/json",
+      },
       body: JSON.stringify({
         ...request,
         argv: sandboxCommandArgv(request),
