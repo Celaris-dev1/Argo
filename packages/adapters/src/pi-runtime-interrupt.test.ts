@@ -1,0 +1,81 @@
+import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { describe, expect, it } from "vitest";
+import { interruptOnSteering } from "./pi-runtime-interrupt.js";
+
+const model = { api: "openai-completions", provider: "test", id: "m" } as Model<string>;
+
+function partial(content: AssistantMessage["content"]): AssistantMessage {
+  return {
+    role: "assistant",
+    api: "openai-completions",
+    provider: "test",
+    model: "m",
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    timestamp: 0,
+    content,
+    stopReason: "stop",
+  };
+}
+
+describe("interruptOnSteering", () => {
+  it("ends a long response when the person writes, keeping text and dropping a half tool call", async () => {
+    let aborted = false;
+    let interrupted = 0;
+    let pending = false;
+    const stream = interruptOnSteering(
+      model,
+      (signal) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+        });
+        const inner = new AssistantMessageEventStream();
+        const p = partial([
+          { type: "text", text: "Writing the file" },
+          { type: "toolCall", id: "t1", name: "write_file", arguments: {} },
+        ]);
+        inner.push({ type: "start", partial: p });
+        inner.push({ type: "toolcall_start", contentIndex: 1, partial: p });
+        setTimeout(() => {
+          pending = true;
+        }, 5);
+        return inner;
+      },
+      {
+        waiting: async () => pending,
+        onInterrupt: async () => {
+          interrupted += 1;
+        },
+        pollMs: 2,
+      },
+    );
+    const result = await stream.result();
+    expect(interrupted).toBe(1);
+    expect(aborted).toBe(true);
+    expect(result.stopReason).toBe("stop");
+    expect(result.content).toEqual([{ type: "text", text: "Writing the file" }]);
+  });
+
+  it("passes a response through untouched when nobody writes", async () => {
+    const done = partial([{ type: "text", text: "Done" }]);
+    const stream = interruptOnSteering(
+      model,
+      () => {
+        const inner = new AssistantMessageEventStream();
+        inner.push({ type: "start", partial: done });
+        inner.push({ type: "done", reason: "stop", message: done });
+        inner.end(done);
+        return inner;
+      },
+      { waiting: async () => false, onInterrupt: async () => undefined, pollMs: 2 },
+    );
+    expect(await stream.result()).toBe(done);
+  });
+});
