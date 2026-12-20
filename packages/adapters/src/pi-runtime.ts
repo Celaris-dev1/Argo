@@ -47,6 +47,7 @@ import {
   MAX_CONTINUATION_OVERLAP,
   MAX_SELF_RECOVERIES_PER_RUN,
 } from "./pi-runtime-fallback.js";
+import { interruptOnSteering } from "./pi-runtime-interrupt.js";
 import type { RuntimeModelTarget } from "./pi-runtime-models.js";
 import {
   cardOutputCeiling,
@@ -446,22 +447,63 @@ export class PiAgentRuntime implements AgentRuntime {
             host.apiKey = target.credentials?.accessToken ?? target.apiKey;
           },
         };
+        const takeSteering = async () => {
+          const steering = request.claimSteering
+            ? await request.claimSteering([...seenSteeringIds])
+            : [];
+          if (steering.length === 0) return;
+
+          seenSteeringIds.push(...steering.map((item) => item.id));
+          for (const item of steering) representedHistoryIds.add(item.messageId);
+          if (steering.some((item) => item.images?.length && !item.imageFileFallback))
+            hasCurrentImages = true;
+          for (const item of steering) {
+            const images = toPiImages(item.images);
+            const text =
+              item.origin === "user"
+                ? midTaskMessagePrompt(
+                    item.text,
+                    toolDefs.some((tool) => tool.name === "message_user"),
+                  )
+                : midTaskMessageFromPrompt(item.text, item.origin);
+            agent.steer({
+              role: "user",
+              content: images.length ? [{ type: "text", text }, ...images] : text,
+              timestamp: Date.now(),
+            });
+          }
+          // Ordered with the turn's other events, so the run can treat it as a turn boundary.
+          queue.push({
+            type: "steered",
+            fromRunUser: steering.some((item) => item.origin === "user"),
+          });
+        };
         agent = new Agent({
           sessionId: conversationSessionId(request.threadId, request.botId),
           steeringMode: "all",
-          streamFn: (_m, ctx, options) =>
-            fallbackAwareModelStream(
-              fallbackState,
-              ctx,
-              withAutomatedLabels({
-                ...options,
-                headers: memberHeaders(
-                  activeStreamTarget.config.provider,
-                  context?.userId,
-                  options?.headers,
+          streamFn: (m, ctx, options) =>
+            interruptOnSteering(
+              m,
+              (streamSignal) =>
+                fallbackAwareModelStream(
+                  fallbackState,
+                  ctx,
+                  withAutomatedLabels({
+                    ...options,
+                    signal: streamSignal,
+                    headers: memberHeaders(
+                      activeStreamTarget.config.provider,
+                      context?.userId,
+                      options?.headers,
+                    ),
+                    fetch: this.modelFetch ?? options?.fetch,
+                  }),
                 ),
-                fetch: this.modelFetch ?? options?.fetch,
-              }),
+              {
+                signal: options?.signal,
+                waiting: request.steeringWaiting,
+                onInterrupt: takeSteering,
+              },
             ),
           getApiKey: hasBackups
             ? async () => activeStreamTarget.credentials?.accessToken ?? activeStreamTarget.apiKey
@@ -487,36 +529,9 @@ export class PiAgentRuntime implements AgentRuntime {
             );
           },
           prepareNextTurnWithContext: async () => {
-            const steering = request.claimSteering
-              ? await request.claimSteering([...seenSteeringIds])
-              : [];
             const drift = planDriftPrompt(runPlan);
             if (drift) agent.steer({ role: "user", content: drift, timestamp: Date.now() });
-            if (steering.length === 0) return undefined;
-            seenSteeringIds.push(...steering.map((item) => item.id));
-            for (const item of steering) representedHistoryIds.add(item.messageId);
-            if (steering.some((item) => item.images?.length && !item.imageFileFallback))
-              hasCurrentImages = true;
-            for (const item of steering) {
-              const images = toPiImages(item.images);
-              const text =
-                item.origin === "user"
-                  ? midTaskMessagePrompt(
-                      item.text,
-                      toolDefs.some((tool) => tool.name === "message_user"),
-                    )
-                  : midTaskMessageFromPrompt(item.text, item.origin);
-              agent.steer({
-                role: "user",
-                content: images.length ? [{ type: "text", text }, ...images] : text,
-                timestamp: Date.now(),
-              });
-            }
-            // Ordered with the turn's other events, so the run can treat it as a turn boundary.
-            queue.push({
-              type: "steered",
-              fromRunUser: steering.some((item) => item.origin === "user"),
-            });
+            await takeSteering();
             return undefined;
           },
           initialState: {
