@@ -115,7 +115,7 @@ class HttpError extends Error {
 }
 
 const registry = new Map(); // id -> {botId, spaceId, home, running, children:Set, homeCache}
-const idFor = (botId) => "bwrap-" + createHash("sha256").update(botId).digest("hex").slice(0, 24);
+const idFor = (botId) => `bwrap-${createHash("sha256").update(botId).digest("hex").slice(0, 24)}`;
 // Reject "." / ".." / leading-dot ids: botId ".." would make the home DATA_DIR itself.
 const safeId = (s) =>
   typeof s === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(s) && !s.includes("..");
@@ -673,12 +673,12 @@ const server = http.createServer(async (req, res) => {
         const send = (e) => {
           if (finished || res.writableEnded) return true;
           if (overCap && e.type !== "exit") return true; // discard, don't pause the pipe
-          const line = JSON.stringify(e) + "\n";
+          const line = `${JSON.stringify(e)}\n`;
           sent += Buffer.byteLength(line); // provider caps encoded NDJSON bytes
           if (sent > OUTPUT_CAP_BYTES && !overCap) {
             overCap = true;
             res.write(
-              JSON.stringify({ type: "stderr", data: "exec failed: response too large\n" }) + "\n",
+              `${JSON.stringify({ type: "stderr", data: "exec failed: response too large\n" })}\n`,
             );
             child?.kill("SIGKILL");
             return true;
