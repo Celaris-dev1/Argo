@@ -47,7 +47,7 @@ import {
   MAX_CONTINUATION_OVERLAP,
   MAX_SELF_RECOVERIES_PER_RUN,
 } from "./pi-runtime-fallback.js";
-import { interruptOnSteering } from "./pi-runtime-interrupt.js";
+import { interruptOnSteering, liveMessageUserText } from "./pi-runtime-interrupt.js";
 import type { RuntimeModelTarget } from "./pi-runtime-models.js";
 import {
   cardOutputCeiling,
@@ -605,6 +605,7 @@ export class PiAgentRuntime implements AgentRuntime {
         signal.addEventListener("abort", onAbort);
 
         let streamed = "";
+        let liveMessageShown = 0;
         let currentMessageStreamed = "";
         let toolCalls = 0;
         let toolActivityShowing = false;
@@ -669,6 +670,24 @@ export class PiAgentRuntime implements AgentRuntime {
             // must not run its text straight on from the previous one.
             if (streamed && !joinCutReply) queue.push({ type: "turn" });
           }
+          // message-user-live 2026-12-20: a message to the person arrives as a tool call, which
+          // shows nothing until the model finishes writing it. Show its words on the working
+          // line as they stream; the posted message replaces them when the call runs.
+          if (
+            event.type === "message_update" &&
+            event.assistantMessageEvent.type === "toolcall_delta"
+          ) {
+            const live = liveMessageUserText(
+              event.assistantMessageEvent.partial,
+              event.assistantMessageEvent.contentIndex,
+            );
+            if (live && live.length - liveMessageShown >= 24) {
+              liveMessageShown = live.length;
+              queue.push({ type: "progress", text: live });
+            }
+          }
+          if (event.type === "message_start" && event.message.role === "assistant")
+            liveMessageShown = 0;
           if (
             event.type === "message_update" &&
             event.assistantMessageEvent.type === "text_delta"
