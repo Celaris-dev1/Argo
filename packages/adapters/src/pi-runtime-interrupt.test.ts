@@ -64,6 +64,37 @@ describe("interruptOnSteering", () => {
     expect(result.content).toEqual([{ type: "text", text: "Writing the file" }]);
   });
 
+  it("ends a stalled response and keeps the words of a half-written message to the person", async () => {
+    let interrupted = 0;
+    const stream = interruptOnSteering(
+      model,
+      () => {
+        const inner = new AssistantMessageEventStream();
+        const p = partial([
+          {
+            type: "toolCall",
+            id: "t1",
+            name: "message_user",
+            arguments: { message: "Not close yet, honest answer." },
+          },
+        ]);
+        inner.push({ type: "start", partial: p });
+        inner.push({ type: "toolcall_delta", contentIndex: 0, delta: "", partial: p });
+        return inner;
+      },
+      {
+        onInterrupt: async () => {
+          interrupted += 1;
+        },
+        idleMs: 5,
+      },
+    );
+    const result = await stream.result();
+    expect(interrupted).toBe(0);
+    expect(result.stopReason).toBe("stop");
+    expect(result.content).toEqual([{ type: "text", text: "Not close yet, honest answer." }]);
+  });
+
   it("passes a response through untouched when nobody writes", async () => {
     const done = partial([{ type: "text", text: "Done" }]);
     const stream = interruptOnSteering(
