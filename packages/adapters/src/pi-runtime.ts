@@ -509,7 +509,7 @@ export class PiAgentRuntime implements AgentRuntime {
             ? async () => activeStreamTarget.credentials?.accessToken ?? activeStreamTarget.apiKey
             : async () => apiKey,
           finishTurn: async (turn, turnSignal) => {
-            await deliverFinishedShells(
+            const shellsSteered = await deliverFinishedShells(
               (text) => {
                 agent.followUp({
                   role: "user",
@@ -520,13 +520,20 @@ export class PiAgentRuntime implements AgentRuntime {
               host.pendingShells,
               turn,
               turnSignal,
+              request.steeringWaiting,
             );
-            await deliverFinishedSubagents(
-              (text) => agent.followUp({ role: "user", content: text, timestamp: Date.now() }),
-              host.pendingSubagents,
-              turn,
-              turnSignal,
-            );
+            const helpersSteered =
+              !shellsSteered &&
+              (await deliverFinishedSubagents(
+                (text) => agent.followUp({ role: "user", content: text, timestamp: Date.now() }),
+                host.pendingSubagents,
+                turn,
+                turnSignal,
+                request.steeringWaiting,
+              ));
+            // steer-during-wait 2026-12-20: the person wrote while the bot waited on background
+            // work; queue their message so the next turn answers it now.
+            if (shellsSteered || helpersSteered) await takeSteering();
           },
           prepareNextTurnWithContext: async () => {
             const drift = planDriftPrompt(runPlan);
