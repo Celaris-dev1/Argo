@@ -53,6 +53,8 @@ export const STEERING_RESET_MIN_GAP_MS = 60_000;
 
 /** Cap on durable interim chat messages (message_user + promoted narration) per run. */
 export const MID_TURN_PROGRESS_MAX_PER_RUN = 3;
+/** A message the bot chose to send the person posts at once, up to this many per run. */
+export const MESSAGE_USER_MAX_PER_RUN = 10;
 
 /**
  * Whether the run may post another durable interim chat message right now.

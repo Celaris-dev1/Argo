@@ -759,8 +759,8 @@ describe("a message from the person while the bot works", () => {
         })
       ).messages;
     expect(sentTexts(await answer(true))).toEqual(["Yes, still on it."]);
-    // Without the person's message the turn is too fresh for an interim message.
-    expect(sentTexts(await answer(false))).toEqual([]);
+    // A message the bot chose to send posts on a fresh turn too.
+    expect(sentTexts(await answer(false))).toEqual(["Yes, still on it."]);
   });
 
   it("keeps a message_user command announcement out of the chat", async () => {

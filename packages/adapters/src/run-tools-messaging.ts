@@ -9,7 +9,7 @@ import { endCallFromTool, requestUserCall } from "./call-request.js";
 import { handoffToGroupBot } from "./group-handoff.js";
 import { publishMessage } from "./run-messages.js";
 import {
-  canPublishDurableProgress,
+  canPublishMessageUser,
   flushProgress,
   isCommandEcho,
   nextProgressNonce,
@@ -95,10 +95,10 @@ export const messagingTools: ToolHandlers = {
     await showNarrationStatus(ctx, await publishMidTurnNarration(ctx));
     // A mid-task message handled meanwhile may have granted a new allowance; keep it.
     reply.steeringReplyPending ||= answering;
-    if (!canPublishDurableProgress(reply)) {
+    if (!canPublishMessageUser(reply)) {
       return call.finish({
         ok: true,
-        note: "This update was not posted. The turn is still fresh, or the chat already has enough interim messages for this run. Do not send more progress updates — keep working and put everything in your final reply.",
+        note: "This update was not posted: this run already sent the person 10 messages. Do not send more — keep working and put everything in your final reply.",
       });
     }
     await publishMessage(deps, run, "bot", [{ kind: "text", text }], true, nextProgressNonce(ctx));
