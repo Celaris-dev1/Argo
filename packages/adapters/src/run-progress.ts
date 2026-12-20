@@ -18,6 +18,7 @@ import {
   clampUserProgressMessage,
   extractNarrationText,
   isUserProgressClientNonce,
+  MESSAGE_USER_MAX_PER_RUN,
   midTurnProgressBudgetAllows,
   narrationStatusLine,
   USER_PROGRESS_MESSAGE_MAX_LENGTH,
@@ -86,6 +87,17 @@ export function recordExplicitNoResponse(reply: ReplyState, text: string) {
 }
 
 /** Durable interim messages only on genuinely long turns, capped per run. */
+/**
+ * message_user is the bot deciding to talk to the person, so it never waits out the
+ * fresh-turn quiet period; only a per-run cap holds it. Narration keeps the stricter budget.
+ */
+export function canPublishMessageUser(reply: ReplyState) {
+  return (
+    reply.steeringReplyPending ||
+    reply.midTurnProgressCount - reply.progressBudgetStart < MESSAGE_USER_MAX_PER_RUN
+  );
+}
+
 export function canPublishDurableProgress(reply: ReplyState) {
   return (
     reply.steeringReplyPending ||
