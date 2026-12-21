@@ -39,7 +39,7 @@ import {
   modelAccountRefusal,
 } from "./routine-backoff.js";
 import type { RunContext } from "./run-context.js";
-import { persistTurnCheckpoint } from "./run-context.js";
+import { markRunProgress, persistTurnCheckpoint } from "./run-context.js";
 import { renewRunLease, requeueComputerRun } from "./run-lifecycle.js";
 import { publishMessage, redactBlocks } from "./run-messages.js";
 import {
@@ -128,6 +128,10 @@ export async function consumeRunEvents(
       if (ctx.state.approval.pausePending) return true;
       if (!ctx.state.lease.valid) return true;
       if (await runLeaseLost(ctx)) return true;
+
+      // Every runtime event is real progress for the stall watchdog except
+      // the thinking marker, which only toggles an activity indicator.
+      if (event.type !== "thinking") markRunProgress(ctx);
 
       if (event.type === "thinking") {
         await publishThinking(event.active);

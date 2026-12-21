@@ -44,8 +44,21 @@ export interface RunLeaseState {
   /** The run reached a final state; the heartbeat stops renewing. */
   completed: boolean;
   lastCheckAt: number;
+  /**
+   * When this attempt last made real progress (a runtime event, a tool
+   * starting or finishing, a work status). The heartbeat stops renewing the
+   * leases once this is older than the stall timeout, so a wedged run's
+   * leases expire and the run can be reclaimed instead of holding its bot's
+   * computer forever.
+   */
+  lastProgressAt: number;
   /** A takeover keeps the computer lease past this attempt. */
   retainComputer: boolean;
+}
+
+/** Record real progress, resetting the heartbeat's stall watchdog. */
+export function markRunProgress(ctx: RunContext, now: number = Date.now()) {
+  ctx.state.lease.lastProgressAt = now;
 }
 
 export interface RunComputerUseState {
