@@ -142,6 +142,7 @@ import {
   computerRetryDelay,
   createRunWorkspaceCheckpoint,
   failRunBeforeTurn,
+  isRunStalled,
   mayOpenModelStream,
   providerOutageRetryDelay,
   RUN_SETUP_FAILURE_LIMIT,
@@ -419,6 +420,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         valid: true,
         completed: false,
         lastCheckAt: 0,
+        lastProgressAt: Date.now(),
         retainComputer: false,
       };
       const computerUse: RunComputerUseState = {
@@ -433,6 +435,24 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
       let detachShutdown: (() => void) | undefined;
       const heartbeat = setInterval(() => {
         if (lease.completed) return;
+        const now = Date.now();
+        if (isRunStalled(lease.lastProgressAt, now)) {
+          // Wedged: no model or tool progress for too long. Abort the attempt
+          // and stop renewing both leases so they expire and the run is
+          // reclaimed; renewing would hold the bot's computer (and every run
+          // queued behind it) forever. The finally below releases the
+          // computer lease and starts the next waiting run once the attempt
+          // unwinds; if a hung await ignores the abort, lease expiry plus
+          // the reconciler reclaim it instead.
+          getLogger().warn("run.stalled", {
+            "run.id": runId,
+            stallMs: now - lease.lastProgressAt,
+          });
+          lease.valid = false;
+          runAbortController?.abort();
+          clearInterval(heartbeat);
+          return;
+        }
         void Promise.all([
           renewRunLease(deps, runId, workerId, fence),
           renewComputerExecutionLease(deps.prisma, computerLease),

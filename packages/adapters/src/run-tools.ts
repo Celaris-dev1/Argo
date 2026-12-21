@@ -3,6 +3,7 @@ import { toolResultTaintsRun } from "@argo/core";
 import { codingTools } from "./coding-mode.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS, MODEL_CANNOT_SEE_MESSAGE } from "./model-vision.js";
 import type { RunContext } from "./run-context.js";
+import { markRunProgress } from "./run-context.js";
 import type { ToolHandler } from "./run-tool-gate.js";
 import { auditToolCall, gateToolCall } from "./run-tool-gate.js";
 import { prepareToolRequest, resolveToolRequest } from "./run-tool-request.js";
@@ -62,9 +63,13 @@ export async function applyTool(
   _route?: unknown,
   observer?: AgentToolExecutionObserver,
 ) {
+  // Tool start and completion are progress; a tool that then runs silently
+  // (coding, research) posts work statuses to keep the watchdog fed.
+  markRunProgress(ctx);
   try {
     return await dispatchTool(ctx, name, args, executionId, observer);
   } finally {
+    markRunProgress(ctx);
     // Editing its own profile returns only what this run wrote; a child's profile is another bot's.
     const ownProfile = name === "update_bot" && !argumentGiven(args.bot_id);
     if (toolResultTaintsRun(name) && !ownProfile) ctx.state.tainted = true;

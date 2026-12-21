@@ -108,20 +108,41 @@ export async function failRunBeforeTurn(
   return true;
 }
 
+/**
+ * How long a running attempt may go without real progress before the
+ * heartbeat treats it as wedged: it aborts the attempt and stops renewing
+ * the run and computer leases, so they expire and the run is reclaimed
+ * instead of blocking its bot's queued runs forever. Fifteen minutes covers
+ * the silent stretches of legitimate work — a model thinking before its
+ * first token, a shell command between output and its own timeout — and
+ * long coding or research tools post work statuses as they go, which count
+ * as progress.
+ */
+export const RUN_STALL_TIMEOUT_MS = 15 * 60_000;
+
+/** Whether the attempt has made no progress for longer than the stall timeout. */
+export function isRunStalled(lastProgressAt: number, now: number): boolean {
+  return now - lastProgressAt > RUN_STALL_TIMEOUT_MS;
+}
+
 export async function renewRunLease(
   deps: ExecutorDeps,
   runId: string,
   workerId: string,
   fence: number,
 ): Promise<boolean> {
+  const now = new Date();
   const renewed = await deps.prisma.run.updateMany({
     where: {
       id: runId,
       status: "running",
       leaseOwner: workerId,
       leaseFence: fence,
+      // An expired lease is reclaimable by another worker; a resumed or
+      // stalled worker must not resurrect it by renewing late.
+      leaseExpiresAt: { gt: now },
     },
-    data: { leaseExpiresAt: new Date(Date.now() + 5 * 60_000) },
+    data: { leaseExpiresAt: new Date(now.getTime() + 5 * 60_000) },
   });
   return renewed.count === 1;
 }

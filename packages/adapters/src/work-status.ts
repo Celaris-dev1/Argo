@@ -1,5 +1,6 @@
 import { isBackgroundRunTrigger, redactSecrets } from "@argo/core";
 import type { RunContext } from "./run-context.js";
+import { markRunProgress } from "./run-context.js";
 import { publishMessage } from "./run-messages.js";
 import { clampUserProgressMessage } from "./user-progress.js";
 
@@ -33,6 +34,11 @@ export async function postWorkStatus(
   text: string,
   options?: { keepActivity?: boolean },
 ): Promise<void> {
+  // A status from the work itself (coding, research) is progress for the
+  // stall watchdog, even on runs that don't show statuses. The keepActivity
+  // "still working" pulses are not: they fire on a timer whether or not
+  // anything is actually progressing, so counting them would defeat it.
+  if (!options?.keepActivity) markRunProgress(ctx);
   if (!showsWorkStatus(ctx)) return;
   const line = clampUserProgressMessage(redactSecrets(text, ctx.secrets), STATUS_MAX_LENGTH);
   if (!line) return;
