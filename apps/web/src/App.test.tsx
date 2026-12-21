@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
@@ -33,6 +33,11 @@ vi.mock("./lib/auth", () => ({
     useSession: () => ({ ...(capability.session ?? signedIn), refetch: vi.fn() }),
   },
 }));
+const returnToCheckout = vi.hoisted(() => vi.fn(() => sessionStorage.clear()));
+vi.mock("./lib/pending-checkout", async (original) => ({
+  ...(await original<typeof PendingCheckout>()),
+  returnToCheckout,
+}));
 vi.mock("./pages/Auth", async () => {
   const { useEffect } = await import("react");
   return {
@@ -57,6 +62,7 @@ vi.mock("./components/TermsGate", () => ({
 vi.mock("./components/SubscriptionGate", () => ({
   SubscriptionGate: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock("./pages/Onboarding", () => ({ OnboardingPage: () => <div>Onboarding</div> }));
 vi.mock("./pages/Shell", () => ({ ShellPage: () => <div>Shell</div> }));
 vi.mock("./components/markdown-link-prompt", () => ({
   MarkdownLinkPrompt: ({ children }: { children: ReactNode }) => children,
@@ -69,6 +75,7 @@ vi.mock("./pages/IntegrationSetup", () => ({ IntegrationSetupPage: () => null })
 vi.mock("./pages/McpOAuthCallback", () => ({ McpOAuthCallbackPage: () => null }));
 
 import { App } from "./App";
+import type * as PendingCheckout from "./lib/pending-checkout";
 
 it.each([
   signedIn,
@@ -220,3 +227,34 @@ it("tells the call session who is signed in, without counting an unreachable loo
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["/app", "/onboarding", "/sign-in", "/sign-up"])(
+  "returns a buyer who signs in at %s to their checkout once, then opens the app",
+  async (path) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    sessionStorage.setItem("argo.pendingCheckout", "/checkout/card/navigator");
+    const open = async () => {
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      await act(async () =>
+        root.render(
+          <StrictMode>
+            <MemoryRouter initialEntries={[path]}>
+              <App />
+            </MemoryRouter>
+          </StrictMode>,
+        ),
+      );
+      return { container, root };
+    };
+    const first = await open();
+    expect(returnToCheckout).toHaveBeenCalledWith("/checkout/card/navigator");
+    expect(first.container.textContent).not.toContain("Shell");
+    await act(async () => first.root.unmount());
+    returnToCheckout.mockClear();
+    const second = await open();
+    expect(returnToCheckout).not.toHaveBeenCalled();
+    await act(async () => second.root.unmount());
+    vi.unstubAllGlobals();
+  },
+);

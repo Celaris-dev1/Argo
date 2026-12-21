@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authClient } from "../lib/auth";
 import type { AuthCapabilities } from "../lib/auth-capabilities";
 import { fetchAuthCapabilities } from "../lib/auth-capabilities";
+import { peekPendingCheckout } from "../lib/pending-checkout";
 import { clearSpaceSelection } from "../lib/rpc";
 import { AuthPage } from "./Auth";
 
@@ -333,4 +334,13 @@ it("leaves the password form unchanged without email codes", async () => {
   expect(host.querySelector('input[type="password"]')).not.toBeNull();
   expect(host.querySelector<HTMLInputElement>('input[type="password"]')!.required).toBe(true);
   expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Sign in");
+});
+it("remembers the checkout a signed-out buyer came from, also when they switch to sign-up", async () => {
+  sessionStorage.clear();
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(capabilities);
+  await render("in", "/sign-in?next=/checkout/card/navigator");
+  expect(peekPendingCheckout()).toBe("/checkout/card/navigator");
+  await render("up", "/sign-up");
+  expect(peekPendingCheckout()).toBe("/checkout/card/navigator");
+  sessionStorage.clear();
 });
