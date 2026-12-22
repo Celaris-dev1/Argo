@@ -48,9 +48,9 @@ describe("bot inbox", () => {
   });
 
   it("makes readable addresses with a random part", () => {
-    const address = newInboxAddress("My Bot!");
-    expect(address).toMatch(/^my-bot-[a-z0-9]{1,10}$/);
-    expect(newInboxAddress("My Bot!")).not.toBe(address);
+    const addresses = Array.from({ length: 1000 }, () => newInboxAddress("My Bot!"));
+    for (const address of addresses) expect(address).toMatch(/^my-bot-[a-z0-9]{10}$/);
+    expect(new Set(addresses).size).toBe(addresses.length);
   });
 
   it("rejects posts without the relay token", async () => {

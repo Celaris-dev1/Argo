@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 
 /** A readable, unguessable local part: the bot's name plus 10 random characters. */
 export function newInboxAddress(botName: string): string {
@@ -8,9 +8,6 @@ export function newInboxAddress(botName: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 20);
-  const random = randomBytes(8)
-    .toString("base64url")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-  return `${slug || "bot"}-${random.slice(0, 10)}`;
+  const random = Array.from({ length: 10 }, () => randomInt(36).toString(36)).join("");
+  return `${slug || "bot"}-${random}`;
 }
