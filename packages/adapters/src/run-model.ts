@@ -405,9 +405,31 @@ export async function resolveConnectedModelKey(
   requireStoredSecret = false,
   credentialId?: string,
 ) {
-  const hostedProvider = (await modelCreditBillingEnabled(deps))
-    ? resolveDeploymentModel().provider
-    : undefined;
+  const billingEnabled = await modelCreditBillingEnabled(deps);
+  // The operator's own model server needs no member connection behind the model.
+  if (
+    provider === LOCAL_PROVIDER_ID &&
+    !billingEnabled &&
+    deps.deploymentModelConfigured &&
+    resolveDeploymentModel().provider === LOCAL_PROVIDER_ID
+  ) {
+    if (!isCatalogModelChoice(provider, modelId))
+      throw new UnavailableModelForAuthError("Unknown model for that provider");
+    const { userId, spaceId } = scope;
+    return {
+      credential: null,
+      resolved: await resolveModelKey(
+        deps,
+        userId,
+        spaceId,
+        null,
+        provider,
+        modelId,
+        registerSecrets,
+      ),
+    };
+  }
+  const hostedProvider = billingEnabled ? resolveDeploymentModel().provider : undefined;
   const validationError = await validateConnectedModelChoice(
     deps.prisma,
     deps.secretStore,
