@@ -1,11 +1,12 @@
+import { BotEmailNameSchema } from "@argo/contracts";
 import { newInboxAddress } from "@argo/db";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import { inboxLocalPart, mountBotInboxRoute } from "./bot-inbox.js";
+import { inboxLocalPart, mountBotInboxRoute, setBotInbox } from "./bot-inbox.js";
 
 const inbox = { domain: "bots.example.test", token: "relay-token" };
 
-function setup(row: unknown) {
+function setup(row: unknown, recentRuns = 0) {
   const sendUserMessage = vi.fn(async () => ({ messageId: "m1", runId: "r1", seq: 1 }));
   const enqueue = vi.fn(async () => undefined);
   const findUnique = vi.fn(async () => row);
@@ -13,7 +14,10 @@ function setup(row: unknown) {
   mountBotInboxRoute(
     app,
     {
-      prisma: { botInbox: { findUnique } } as never,
+      prisma: {
+        botInbox: { findUnique },
+        run: { count: vi.fn(async () => recentRuns) },
+      } as never,
       events: { sendUserMessage } as never,
       jobs: { enqueue },
     },
@@ -82,5 +86,32 @@ describe("bot inbox", () => {
     const response = await post(mail);
     expect(await response.json()).toEqual({ ok: true });
     expect(sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("asks the sender to retry once a bot has had too much mail this hour", async () => {
+    const { post, sendUserMessage } = setup(bot, 20);
+    expect((await post(mail)).status).toBe(429);
+    expect(sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("gives a bot the name its owner chose, unless it is taken or reserved", async () => {
+    const upsert = vi.fn(async () => undefined);
+    const prisma = {
+      bot: { findFirst: vi.fn(async () => ({ id: "b1", name: "Chief", inbox: null })) },
+      botInbox: { upsert },
+    } as never;
+    const actor = { userId: "u1", spaceId: "s1" } as never;
+    const choose = (name: string) =>
+      setBotInbox(prisma, actor, { botId: "b1", enabled: true, name }, inbox.domain);
+    expect(await choose("my-chief")).toBe("my-chief@bots.example.test");
+    await expect(choose("support")).rejects.toThrow("That address is taken");
+    upsert.mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "P2002" }));
+    await expect(choose("chief")).rejects.toThrow("That address is taken");
+  });
+
+  it("accepts only plain address names", () => {
+    expect(BotEmailNameSchema.parse(" My.Chief-2 ")).toBe("my.chief-2");
+    for (const name of ["ab", "a b c", "-chief", "chief-", "a..b", "x@y.z", "é-bot"])
+      expect(BotEmailNameSchema.safeParse(name).success).toBe(false);
   });
 });

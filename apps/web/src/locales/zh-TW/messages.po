@@ -1223,6 +1223,10 @@ msgstr "更改 {name}"
 msgid "Change {title}"
 msgstr "更改 {title}"
 
+#: src/pages/shell/bot-panel.tsx
+msgid "Change email address"
+msgstr "變更電子郵件地址"
+
 #: src/pages/shell/composer-error.tsx
 msgid "Change model"
 msgstr "更換模型"

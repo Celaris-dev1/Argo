@@ -1222,6 +1222,10 @@ msgstr "Alterar {name}"
 msgid "Change {title}"
 msgstr "Alterar {title}"
 
+#: src/pages/shell/bot-panel.tsx
+msgid "Change email address"
+msgstr "Alterar endereço de e-mail"
+
 #: src/pages/shell/composer-error.tsx
 msgid "Change model"
 msgstr "Trocar modelo"

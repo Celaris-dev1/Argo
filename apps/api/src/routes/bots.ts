@@ -414,13 +414,7 @@ export function botsRoutes(ctx: RouterContext) {
         const domain = deps.env.inbox?.domain;
         if (!domain) throw new ORPCError("NOT_FOUND");
         return {
-          address: await setBotInbox(
-            deps.prisma,
-            context.actor,
-            input.botId,
-            input.enabled,
-            domain,
-          ),
+          address: await setBotInbox(deps.prisma, context.actor, input, domain),
         };
       }),
       copyPublished: authed.bots.copyPublished.handler(async ({ context, input }) => {

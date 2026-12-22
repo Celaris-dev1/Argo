@@ -1222,6 +1222,10 @@ msgstr "{name} を変更"
 msgid "Change {title}"
 msgstr "{title} を変更"
 
+#: src/pages/shell/bot-panel.tsx
+msgid "Change email address"
+msgstr "メールアドレスを変更"
+
 #: src/pages/shell/composer-error.tsx
 msgid "Change model"
 msgstr "モデルを変更"
