@@ -61,6 +61,7 @@ import {
   AvatarStyleSchema,
   BillingClientSchema,
   BillingStatusSchema,
+  BotEmailNameSchema,
   BotMcpServerSchema,
   BotSchema,
   BotSectionName,
@@ -464,7 +465,7 @@ export const appContract = {
       .input(botId)
       .output(z.object({ available: z.boolean(), address: z.string().nullable() })),
     setInbox: oc
-      .input(z.object({ botId: Id, enabled: z.boolean() }))
+      .input(z.object({ botId: Id, enabled: z.boolean(), name: BotEmailNameSchema.optional() }))
       .output(z.object({ address: z.string().nullable() })),
     reorder: oc.input(ReorderBotsInput).output(z.object({ ok: z.literal(true) })),
     update: oc.input(UpdateBotInput).output(BotSchema),

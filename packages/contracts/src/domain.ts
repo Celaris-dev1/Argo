@@ -395,6 +395,15 @@ export const CreateBotInput = z.object({
 });
 export type CreateBotInput = z.infer<typeof CreateBotInput>;
 
+/** The part of a bot's email address its owner picks: letters, digits, and single dots or dashes. */
+export const BotEmailNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(32)
+  .regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/);
+
 export const UpdateBotInput = z
   .object({
     botId: Id,

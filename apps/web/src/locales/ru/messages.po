@@ -1222,6 +1222,10 @@ msgstr "Изменить {name}"
 msgid "Change {title}"
 msgstr "Изменить: {title}"
 
+#: src/pages/shell/bot-panel.tsx
+msgid "Change email address"
+msgstr "Изменить адрес эл. почты"
+
 #: src/pages/shell/composer-error.tsx
 msgid "Change model"
 msgstr "Сменить модель"
@@ -1749,6 +1753,7 @@ msgstr ""
 #: src/pages/model-settings/connection-controls.tsx
 #: src/pages/Onboarding.tsx
 #: src/pages/shell/agent-import.tsx
+#: src/pages/shell/bot-panel.tsx
 msgid "Copied"
 msgstr "Скопировано"
 
@@ -1771,6 +1776,10 @@ msgstr "Копировать код"
 #: src/components/markdown-copy.tsx
 msgid "Copy diagram source"
 msgstr "Копировать источник диаграммы"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Copy email address"
+msgstr "Копировать адрес эл. почты"
 
 #: src/pages/shell/agent-import.tsx
 msgid "Copy prompt"

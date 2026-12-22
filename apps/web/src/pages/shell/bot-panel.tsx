@@ -10,6 +10,7 @@ import {
   BOT_COMPUTER_MODES,
   BOT_DESCRIPTION_MAX_LENGTH,
   BOT_NAME_MAX_LENGTH,
+  BotEmailNameSchema,
   BUILTIN_TOOL_NAMES,
   isBuiltinToolName,
   resolveBotAvatarSet,
@@ -37,12 +38,13 @@ import {
 } from "@argo/ui-web";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Settings, X } from "lucide-react";
+import { Check, Copy, Download, Pencil, Settings, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { InstructionSettings } from "../../components/InstructionSettings";
 import { botProfilePatch } from "../../lib/bot-profile-patch";
+import { useCopyText } from "../../lib/copy-text";
 import { thinkingLevelLabel } from "../../lib/model-catalog";
 import { lazyComponent } from "../../lib/preload-recovery";
 import { useSpaceQueries } from "../../lib/query";
@@ -965,7 +967,6 @@ function humanizeTool(name: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Owner-only monthly spend limit, shown once a wallet is connected. Empty means no limit. */
 /** The bot's own email address, shown only when the deployment can receive mail. */
 function InboxRow({ botId }: { botId: string }) {
   const { t } = useLingui();
@@ -973,6 +974,9 @@ function InboxRow({ botId }: { botId: string }) {
   const id = useId();
   const [state, setState] = useState<{ available: boolean; address: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, copy] = useCopyText();
   useEffect(() => {
     let live = true;
     rpc.bots
@@ -984,35 +988,107 @@ function InboxRow({ botId }: { botId: string }) {
     };
   }, [rpc, botId]);
   if (!state?.available) return null;
-  async function toggle(enabled: boolean) {
+  const [local = "", domain = ""] = state.address?.split("@") ?? [];
+  async function save(enabled: boolean, chosen?: string) {
     setBusy(true);
+    setError(null);
     try {
-      const { address } = await rpc.bots.setInbox({ botId, enabled });
+      const { address } = await rpc.bots.setInbox({ botId, enabled, name: chosen });
       setState({ available: true, address });
-      if (address) await navigator.clipboard?.writeText(address).catch(() => undefined);
+      setName(null);
+    } catch (failure) {
+      setError(errorText(failure));
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
-      <label htmlFor={id} className="min-w-0">
-        <Trans>Email inbox</Trans>
-        {state.address ? (
-          <span className="block truncate text-xs text-muted-foreground">{state.address}</span>
-        ) : null}
-      </label>
-      <Switch
-        id={id}
-        aria-label={t`Email inbox`}
-        checked={Boolean(state.address)}
-        disabled={busy}
-        onCheckedChange={(checked) => void toggle(checked)}
-      />
+    <div className="space-y-1 text-sm">
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <div className="min-w-0">
+          <label htmlFor={id}>
+            <Trans>Email inbox</Trans>
+          </label>
+          {state.address && name === null ? (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 text-left hover:text-foreground"
+                aria-label={copied ? t`Copied` : t`Copy email address`}
+                onClick={() => state.address && copy(state.address)}
+              >
+                <span className="break-all">{state.address}</span>
+                {copied ? (
+                  <Check className="size-3 shrink-0" />
+                ) : (
+                  <Copy className="size-3 shrink-0" />
+                )}
+              </button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t`Change email address`}
+                disabled={busy}
+                onClick={() => setName(local)}
+              >
+                <Pencil />
+              </Button>
+            </div>
+          ) : null}
+        </div>
+        <Switch
+          id={id}
+          aria-label={t`Email inbox`}
+          checked={Boolean(state.address)}
+          disabled={busy}
+          onCheckedChange={(checked) => {
+            setName(null);
+            void save(checked);
+          }}
+        />
+      </div>
+      {name !== null ? (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save(true, name);
+          }}
+        >
+          <Input
+            aria-label={t`Change email address`}
+            value={name}
+            maxLength={32}
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+            className="h-8 min-w-24 flex-1"
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setName(null);
+            }}
+          />
+          <span className="text-xs text-muted-foreground">@{domain}</span>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={busy || !BotEmailNameSchema.safeParse(name).success}
+          >
+            <Trans>Save</Trans>
+          </Button>
+        </form>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
 
+/** Owner-only monthly spend limit, shown once a wallet is connected. Empty means no limit. */
 function BudgetRow({ botId }: { botId: string }) {
   const { t, i18n } = useLingui();
   const rpc = useSpaceRpc();

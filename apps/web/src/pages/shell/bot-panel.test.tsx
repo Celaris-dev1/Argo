@@ -771,3 +771,59 @@ describe("BotSettings cached data", () => {
     expect(patch).not.toHaveProperty("name");
   });
 });
+
+describe("bot email address", () => {
+  it("copies the full address when it is clicked", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    vi.mocked(rpc.bots.inbox).mockResolvedValueOnce({
+      available: true,
+      address: "chief-k7m2px@bots.example.test",
+    });
+    await render();
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Copy email address"]');
+    expect(button?.textContent).toBe("chief-k7m2px@bots.example.test");
+    await act(async () => button?.click());
+    expect(writeText).toHaveBeenCalledWith("chief-k7m2px@bots.example.test");
+    expect(button?.getAttribute("aria-label")).toBe("Copied");
+    vi.unstubAllGlobals();
+  });
+
+  it("lets the owner choose the name and says when it is taken", async () => {
+    vi.mocked(rpc.bots.inbox).mockResolvedValueOnce({
+      available: true,
+      address: "chief-k7m2px@bots.example.test",
+    });
+    await render();
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Change email address"]')!
+        .click(),
+    );
+    const field = () =>
+      container.querySelector<HTMLInputElement>('input[aria-label="Change email address"]')!;
+    const type = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          field(),
+          value,
+        );
+        field().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const submit = () => field().form!.querySelector<HTMLButtonElement>('[type="submit"]')!;
+    await type("no spaces allowed");
+    expect(submit().disabled).toBe(true);
+    await type("my-chief");
+    vi.mocked(rpc.bots.setInbox).mockRejectedValueOnce(
+      new ORPCError("CONFLICT", { message: "That address is taken" }),
+    );
+    await act(async () => submit().click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("That address is taken");
+    vi.mocked(rpc.bots.setInbox).mockResolvedValueOnce({ address: "my-chief@bots.example.test" });
+    await act(async () => submit().click());
+    expect(rpc.bots.setInbox).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: true, name: "my-chief" }),
+    );
+    expect(container.textContent).toContain("my-chief@bots.example.test");
+  });
+});

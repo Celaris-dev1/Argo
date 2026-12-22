@@ -220,7 +220,7 @@ export async function assignShardOnSleep(
 
 /**
  * Exactly one stack runs inbound messaging (Telegram long-poll, messaging
- * webhooks/team-chat bridges, bot inbox) and drains the messaging outbox:
+ * webhooks/team-chat bridges) and drains the messaging outbox:
  * the default (first) shard, or the single host when ARGO_SHARD is unset.
  * ARGO_MESSAGING_OWNER=true/false overrides for a takeover where the shard
  * order cannot change first; set it on every stack or none.

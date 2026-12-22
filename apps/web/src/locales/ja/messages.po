@@ -1222,6 +1222,10 @@ msgstr "{name} を変更"
 msgid "Change {title}"
 msgstr "{title} を変更"
 
+#: src/pages/shell/bot-panel.tsx
+msgid "Change email address"
+msgstr "メールアドレスを変更"
+
 #: src/pages/shell/composer-error.tsx
 msgid "Change model"
 msgstr "モデルを変更"
@@ -1749,6 +1753,7 @@ msgstr ""
 #: src/pages/model-settings/connection-controls.tsx
 #: src/pages/Onboarding.tsx
 #: src/pages/shell/agent-import.tsx
+#: src/pages/shell/bot-panel.tsx
 msgid "Copied"
 msgstr "コピーしました"
 
@@ -1771,6 +1776,10 @@ msgstr "コードをコピー"
 #: src/components/markdown-copy.tsx
 msgid "Copy diagram source"
 msgstr "ダイアグラムのソースをコピー"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Copy email address"
+msgstr "メールアドレスをコピー"
 
 #: src/pages/shell/agent-import.tsx
 msgid "Copy prompt"

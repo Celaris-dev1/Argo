@@ -1223,6 +1223,10 @@ msgstr "更改 {name}"
 msgid "Change {title}"
 msgstr "更改 {title}"
 
+#: src/pages/shell/bot-panel.tsx
+msgid "Change email address"
+msgstr "變更電子郵件地址"
+
 #: src/pages/shell/composer-error.tsx
 msgid "Change model"
 msgstr "更換模型"
@@ -1750,6 +1754,7 @@ msgstr "對話"
 #: src/pages/model-settings/connection-controls.tsx
 #: src/pages/Onboarding.tsx
 #: src/pages/shell/agent-import.tsx
+#: src/pages/shell/bot-panel.tsx
 msgid "Copied"
 msgstr "已複製"
 
@@ -1772,6 +1777,10 @@ msgstr "複製程式碼"
 #: src/components/markdown-copy.tsx
 msgid "Copy diagram source"
 msgstr "複製圖表原始碼"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Copy email address"
+msgstr "複製電子郵件地址"
 
 #: src/pages/shell/agent-import.tsx
 msgid "Copy prompt"
