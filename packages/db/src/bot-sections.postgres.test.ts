@@ -121,7 +121,7 @@ describePostgres("deleteBotSection (PostgreSQL)", () => {
       where: { botId: { in: [first.id, second.id] } },
     });
     expect(inboxes).toHaveLength(2);
-    for (const inbox of inboxes) expect(inbox.address).toMatch(/^mail-bot-[a-z0-9]{10}$/);
+    for (const inbox of inboxes) expect(inbox.address).toMatch(/^mail-bot-[a-z0-9]{6}$/);
     expect(inboxes[0]?.address).not.toBe(inboxes[1]?.address);
   });
 

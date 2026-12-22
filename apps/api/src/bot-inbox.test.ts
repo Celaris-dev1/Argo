@@ -49,8 +49,11 @@ describe("bot inbox", () => {
 
   it("makes readable addresses with a random part", () => {
     const addresses = Array.from({ length: 1000 }, () => newInboxAddress("My Bot!"));
-    for (const address of addresses) expect(address).toMatch(/^my-bot-[a-z0-9]{10}$/);
-    expect(new Set(addresses).size).toBe(addresses.length);
+    for (const address of addresses) expect(address).toMatch(/^my-bot-[a-hjkmnp-z2-9]{6}$/);
+    expect(new Set(addresses).size).toBeGreaterThan(990);
+    expect(newInboxAddress("Weekly numbers and a report")).toMatch(
+      /^weekly-numbers-and-a-[a-z0-9]{6}$/,
+    );
   });
 
   it("rejects posts without the relay token", async () => {

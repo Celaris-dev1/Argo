@@ -1066,7 +1066,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     sessionActor,
   );
   mountWebhookHttpRoutes(app, { prisma, secrets, events, jobs });
-  if (env.inbox && messagingOwner) mountBotInboxRoute(app, { prisma, events, jobs }, env.inbox);
+  // Any API can take relayed mail: it is one authenticated request, deduplicated by message id.
+  if (env.inbox) mountBotInboxRoute(app, { prisma, events, jobs }, env.inbox);
   if (billing && billingProvider) {
     mountBillingRoutes(app, {
       billing,

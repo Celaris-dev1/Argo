@@ -1749,6 +1749,7 @@ msgstr ""
 #: src/pages/model-settings/connection-controls.tsx
 #: src/pages/Onboarding.tsx
 #: src/pages/shell/agent-import.tsx
+#: src/pages/shell/bot-panel.tsx
 msgid "Copied"
 msgstr "Gekopieerd"
 
@@ -1771,6 +1772,10 @@ msgstr "Code kopiëren"
 #: src/components/markdown-copy.tsx
 msgid "Copy diagram source"
 msgstr "Diagrambron kopiëren"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Copy email address"
+msgstr "E-mailadres kopiëren"
 
 #: src/pages/shell/agent-import.tsx
 msgid "Copy prompt"

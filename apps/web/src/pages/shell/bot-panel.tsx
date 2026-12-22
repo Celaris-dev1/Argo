@@ -37,12 +37,13 @@ import {
 } from "@argo/ui-web";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Settings, X } from "lucide-react";
+import { Check, Copy, Download, Settings, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { InstructionSettings } from "../../components/InstructionSettings";
 import { botProfilePatch } from "../../lib/bot-profile-patch";
+import { useCopyText } from "../../lib/copy-text";
 import { thinkingLevelLabel } from "../../lib/model-catalog";
 import { lazyComponent } from "../../lib/preload-recovery";
 import { useSpaceQueries } from "../../lib/query";
@@ -973,6 +974,7 @@ function InboxRow({ botId }: { botId: string }) {
   const id = useId();
   const [state, setState] = useState<{ available: boolean; address: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, copy] = useCopyText();
   useEffect(() => {
     let live = true;
     rpc.bots
@@ -996,12 +998,22 @@ function InboxRow({ botId }: { botId: string }) {
   }
   return (
     <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
-      <label htmlFor={id} className="min-w-0">
-        <Trans>Email inbox</Trans>
+      <div className="min-w-0">
+        <label htmlFor={id}>
+          <Trans>Email inbox</Trans>
+        </label>
         {state.address ? (
-          <span className="block truncate text-xs text-muted-foreground">{state.address}</span>
+          <button
+            type="button"
+            className="flex max-w-full items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
+            aria-label={copied ? t`Copied` : t`Copy email address`}
+            onClick={() => state.address && copy(state.address)}
+          >
+            <span className="break-all">{state.address}</span>
+            {copied ? <Check className="size-3 shrink-0" /> : <Copy className="size-3 shrink-0" />}
+          </button>
         ) : null}
-      </label>
+      </div>
       <Switch
         id={id}
         aria-label={t`Email inbox`}

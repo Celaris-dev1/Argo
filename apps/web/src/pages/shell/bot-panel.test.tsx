@@ -771,3 +771,21 @@ describe("BotSettings cached data", () => {
     expect(patch).not.toHaveProperty("name");
   });
 });
+
+describe("bot email address", () => {
+  it("copies the full address when it is clicked", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    vi.mocked(rpc.bots.inbox).mockResolvedValueOnce({
+      available: true,
+      address: "chief-k7m2px@bots.example.test",
+    });
+    await render();
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Copy email address"]');
+    expect(button?.textContent).toBe("chief-k7m2px@bots.example.test");
+    await act(async () => button?.click());
+    expect(writeText).toHaveBeenCalledWith("chief-k7m2px@bots.example.test");
+    expect(button?.getAttribute("aria-label")).toBe("Copied");
+    vi.unstubAllGlobals();
+  });
+});

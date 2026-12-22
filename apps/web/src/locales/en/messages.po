@@ -1749,6 +1749,7 @@ msgstr "Conversations"
 #: src/pages/model-settings/connection-controls.tsx
 #: src/pages/Onboarding.tsx
 #: src/pages/shell/agent-import.tsx
+#: src/pages/shell/bot-panel.tsx
 msgid "Copied"
 msgstr "Copied"
 
@@ -1771,6 +1772,10 @@ msgstr "Copy code"
 #: src/components/markdown-copy.tsx
 msgid "Copy diagram source"
 msgstr "Copy diagram source"
+
+#: src/pages/shell/bot-panel.tsx
+msgid "Copy email address"
+msgstr "Copy email address"
 
 #: src/pages/shell/agent-import.tsx
 msgid "Copy prompt"
