@@ -113,6 +113,7 @@ import {
 import { modelAcceptsImageInput } from "./model-vision.js";
 import { usesNativeShell } from "./native-shell.js";
 import { paymentWalletConnected } from "./payment-wallets.js";
+import { LOCAL_PROVIDER_ID } from "./pi-local-provider.js";
 import { isRetiredModelCredentialError } from "./pi-oauth.js";
 import { loadPurchaseRedactions } from "./purchase-service.js";
 import { RELEASE_NOTES, releaseAnnouncement } from "./release-notes.js";
@@ -841,7 +842,10 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         const runtimeFallback = runtimeFallbackModel(deps.runtime);
         const pinError =
           run.modelPinned &&
-          !(billingEnabled && modelChoice.modelProvider === runDeployment?.provider)
+          !(
+            (billingEnabled || runDeployment?.provider === LOCAL_PROVIDER_ID) &&
+            modelChoice.modelProvider === runDeployment?.provider
+          )
             ? pinnedModelCredentialError(modelChoice, overrideCredential)
             : undefined;
         const selected = selectConfiguredModel({
