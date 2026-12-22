@@ -13,6 +13,7 @@ import {
 } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { LoadingState } from "./components/ai/primitives";
+import { CheckoutReturn } from "./components/CheckoutReturn";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MarkdownLinkPrompt } from "./components/markdown-link-prompt";
 import { PageLoading } from "./components/PageLoading";
@@ -275,7 +276,9 @@ function SessionApp() {
                   user ? (
                     <SubscriptionGate fallback={<PageLoading />}>
                       <TermsGate fallback={<PageLoading />}>
-                        <Outlet />
+                        <CheckoutReturn fallback={<PageLoading />}>
+                          <Outlet />
+                        </CheckoutReturn>
                       </TermsGate>
                     </SubscriptionGate>
                   ) : (
