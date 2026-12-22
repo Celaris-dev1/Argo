@@ -18,6 +18,7 @@ vi.mock("./model-selection.js", async (importOriginal) => ({
 }));
 
 const { resolveRunModel } = await import("./run-model.js");
+const { selectConfiguredModel } = await import("./model-roles.js");
 
 let mainModel: MemberMainModel | null;
 let botModel: { modelProvider: string | null; modelId: string | null; thinkingLevel: null };
@@ -72,5 +73,47 @@ describe("bot model overrides", () => {
   it("keeps a main model the deployment still offers", async () => {
     mainModel = { provider: "local", modelId: "picked-model", credential: null };
     await expect(resolveRunModel(deps(), scope)).resolves.toMatchObject({ id: "picked-model" });
+  });
+});
+
+describe("models on the operator's own server without billing", () => {
+  const deployment = { provider: "local", model: "current-model" };
+  const select = (input: Partial<Parameters<typeof selectConfiguredModel>[0]>) =>
+    selectConfiguredModel({
+      override: null,
+      overrideCredential: null,
+      main: null,
+      defaults: { deployment },
+      ...input,
+    });
+  const picked = { modelProvider: "local", modelId: "picked-model", thinkingLevel: null };
+  const main = { provider: "local", modelId: "picked-model", credential: null };
+
+  it("runs the bot's picked model", () => {
+    expect(select({ override: picked })).toMatchObject({ id: "picked-model", source: "override" });
+  });
+
+  it("runs the member's main model", () => {
+    expect(select({ main })).toMatchObject({ id: "picked-model", source: "main" });
+  });
+
+  it("follows the default for a model the server stopped offering", () => {
+    expect(select({ override: { ...picked, modelId: "retired-model" } })).toMatchObject({
+      id: "current-model",
+      source: "deployment",
+    });
+    expect(select({ main: { ...main, modelId: "retired-model" } })).toMatchObject({
+      id: "current-model",
+      source: "deployment",
+    });
+  });
+
+  it("does not run a local model when the deployment does not serve one", () => {
+    expect(
+      select({
+        override: picked,
+        defaults: { deployment: { provider: "openrouter", model: "vendor/model" } },
+      }),
+    ).toMatchObject({ provider: "openrouter", id: "vendor/model" });
   });
 });
