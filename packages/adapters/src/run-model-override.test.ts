@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MemberMainModel } from "./model-roles.js";
 
 vi.hoisted(() => {
   process.env.PI_DEFAULT_PROVIDER = "local";
@@ -9,7 +10,7 @@ vi.hoisted(() => {
 
 vi.mock("./model-roles.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./model-roles.js")>()),
-  resolveMemberMainModel: async () => null,
+  resolveMemberMainModel: async () => mainModel,
 }));
 vi.mock("./model-selection.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./model-selection.js")>()),
@@ -18,6 +19,7 @@ vi.mock("./model-selection.js", async (importOriginal) => ({
 
 const { resolveRunModel } = await import("./run-model.js");
 
+let mainModel: MemberMainModel | null;
 let botModel: { modelProvider: string | null; modelId: string | null; thinkingLevel: null };
 
 function deps() {
@@ -35,6 +37,7 @@ const scope = { userId: "user", spaceId: "space", botId: "bot" };
 
 describe("bot model overrides", () => {
   beforeEach(() => {
+    mainModel = null;
     botModel = { modelProvider: null, modelId: null, thinkingLevel: null };
   });
 
@@ -55,6 +58,19 @@ describe("bot model overrides", () => {
 
   it("keeps a saved model the deployment still offers", async () => {
     botModel = { modelProvider: "local", modelId: "picked-model", thinkingLevel: null };
+    await expect(resolveRunModel(deps(), scope)).resolves.toMatchObject({ id: "picked-model" });
+  });
+
+  it("falls back to the default when the deployment stopped offering the member's main model", async () => {
+    mainModel = { provider: "local", modelId: "retired-model", credential: null };
+    await expect(resolveRunModel(deps(), scope)).resolves.toMatchObject({
+      provider: "local",
+      id: "current-model",
+    });
+  });
+
+  it("keeps a main model the deployment still offers", async () => {
+    mainModel = { provider: "local", modelId: "picked-model", credential: null };
     await expect(resolveRunModel(deps(), scope)).resolves.toMatchObject({ id: "picked-model" });
   });
 });
