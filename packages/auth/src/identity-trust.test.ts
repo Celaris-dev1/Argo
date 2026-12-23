@@ -36,6 +36,7 @@ vi.mock("@argo/db", async (original) => ({
 
 function fixture({
   allowlist = "",
+  verifyEmailFrom,
   delivery = true,
   baseURL = "http://auth.example.test",
   webOrigin = "http://web.example.test",
@@ -43,6 +44,7 @@ function fixture({
   stalledDelivery = false,
 }: {
   allowlist?: string;
+  verifyEmailFrom?: string;
   delivery?: boolean;
   baseURL?: string;
   webOrigin?: string;
@@ -151,6 +153,7 @@ function fixture({
     get signupAllowlist() {
       return policy.signupAllowlist;
     },
+    signupVerifyEmailFrom: verifyEmailFrom,
     email: delivery
       ? {
           describe: () => ({
@@ -770,6 +773,38 @@ describe("verification email without blocking", () => {
     expect((await f.signin()).status).toBe(200);
     expect(await f.sessionFor(token)).not.toBeNull();
     expect(f.messages).toHaveLength(0);
+  });
+});
+
+describe("verification required from a date", () => {
+  const verifyEmailFrom = new Date(Date.now() - 60_000).toISOString();
+
+  it("holds a new password account until its emailed link is opened", async () => {
+    const f = fixture({ verifyEmailFrom });
+    const response = await f.signup();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ token: null });
+    expect(f.data.session).toHaveLength(0);
+    expect(bootstrapUserSpace).not.toHaveBeenCalled();
+    expect((await f.signin()).status).toBe(403);
+    expect(f.data.session).toHaveLength(0);
+    await f.verify();
+    expect((await f.signin()).status).toBe(200);
+    expect(bootstrapUserSpace).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves accounts created before the date signed in and able to sign in", async () => {
+    const f = fixture({ verifyEmailFrom });
+    const { token } = await f.legacyAccount();
+    f.data.user![0]!.createdAt = new Date(Date.now() - 120_000);
+    expect(await f.sessionFor(token)).not.toBeNull();
+    expect((await f.signin()).status).toBe(200);
+  });
+
+  it("refuses password signup when no email can be delivered", async () => {
+    const f = fixture({ verifyEmailFrom, delivery: false });
+    expect((await f.signup()).status).toBe(400);
+    expect(f.data.user).toHaveLength(0);
   });
 });
 

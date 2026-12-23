@@ -560,6 +560,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     webOrigin: env.webOrigin,
     signupsEnabled: env.signupsEnabled,
     signupAllowlist: env.signupAllowlist,
+    signupVerifyEmailFrom: env.signupVerifyEmailFrom,
     email,
     logger: {
       level: "error",

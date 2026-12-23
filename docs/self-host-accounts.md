@@ -27,6 +27,10 @@ With a nonempty signup allowlist and SMTP configured, users—including existing
 verify their email to sign in. Without an allowlist, verification never blocks: a password signup
 signs in at once and is sent a verification link that only marks the address verified.
 
+To require verification on an open server, set `SIGNUP_VERIFY_EMAIL_FROM` to a date such as
+`2026-01-31T00:00:00Z`. Accounts created from then on must open the emailed link before they can sign
+in; older accounts keep signing in. It needs email delivery: without it, password signup is refused.
+
 SMTP also enables sign-in with a six-digit emailed code, which expires after ten minutes and allows
 three attempts. A code can create an account, so it follows the same registration and allowlist
 rules as password signup. Signing in with a code to an existing unverified account removes that
