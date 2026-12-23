@@ -4,7 +4,7 @@
     "slug": "argo",
     "owner": "inbox-zero",
     "scheme": "argo",
-    "version": "1.0.12",
+    "version": "1.0.13",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
@@ -101,7 +101,7 @@
     },
     "android": {
       "package": "com.argo.app",
-      "versionCode": 11,
+      "versionCode": 12,
       "softwareKeyboardLayoutMode": "resize",
       "icon": "./assets/icon.png",
       "adaptiveIcon": {
