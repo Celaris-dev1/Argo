@@ -11,6 +11,39 @@ const TURN_ATTACHMENT_UNAVAILABLE =
 
 const STEERING_ATTACHMENT_UNAVAILABLE = TURN_ATTACHMENT_UNAVAILABLE;
 
+type TurnImage = NonNullable<AgentRunRequest["currentTurnImages"]>[number];
+
+/** Pictures up to this size are sent to the model as they are. */
+export const MODEL_IMAGE_MAX_BYTES = 1024 * 1024;
+const MODEL_IMAGE_MAX_DIMENSION = 2048;
+
+/**
+ * Shrink a large picture for the model. A few full-size phone photos exceed the request size
+ * providers accept, and models scale them down anyway. The stored original is unchanged.
+ */
+export async function fitImageForModel(image: TurnImage): Promise<TurnImage> {
+  if (image.data.byteLength <= MODEL_IMAGE_MAX_BYTES) return image;
+  try {
+    // sharp is a native addon; load it only when an image is processed.
+    const { default: sharp } = await import("sharp");
+    const data = await sharp(image.data)
+      .rotate()
+      .resize(MODEL_IMAGE_MAX_DIMENSION, MODEL_IMAGE_MAX_DIMENSION, {
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .flatten({ background: "white" })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    return data.byteLength < image.data.byteLength
+      ? { ...image, mimeType: "image/jpeg", data }
+      : image;
+  } catch {
+    // An unreadable picture is left for the provider to judge.
+    return image;
+  }
+}
+
 export function missingTurnImagesInstruction(
   blocks: MessageBlock[] | undefined,
   images: { length: number } | undefined,
@@ -83,11 +116,13 @@ export async function loadCurrentTurnImages(
     if (!row || !isAttachmentImageMimeType(block.mimeType)) continue;
     try {
       const bytes = await deps.artifacts.get(row.storageKey, context);
-      images.push({
-        name: block.name,
-        mimeType: block.mimeType as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
-        data: bytes,
-      });
+      images.push(
+        await fitImageForModel({
+          name: block.name,
+          mimeType: block.mimeType as TurnImage["mimeType"],
+          data: bytes,
+        }),
+      );
     } catch (error) {
       if (context.signal.aborted) throw error;
     }
@@ -190,11 +225,13 @@ async function loadTurnImagesWithinBudget(
       skippedForBudget = true;
       continue;
     }
-    newestFirst.push({
-      name: block.name,
-      mimeType: block.mimeType as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
-      data: bytes,
-    });
+    newestFirst.push(
+      await fitImageForModel({
+        name: block.name,
+        mimeType: block.mimeType as TurnImage["mimeType"],
+        data: bytes,
+      }),
+    );
     usedBytes += bytes.byteLength;
     usedCount += 1;
   }
