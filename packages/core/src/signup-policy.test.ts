@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   emailAllowed,
   isBlockedSignupEmail,
+  mustVerifyEmail,
   parseAllowlist,
   signupPolicyFromEnv,
   signupRequiresEmailVerification,
@@ -60,5 +61,16 @@ describe("signup policy", () => {
         signupAllowlist: " You@Example.com, @company.test ",
       }),
     ).toEqual({ enabled: false, allowlist: ["you@example.com", "@company.test"] });
+  });
+
+  it("asks only accounts created from the configured time on to verify", () => {
+    const env = { signupsEnabled: "true", signupAllowlist: "" };
+    const policy = signupPolicyFromEnv({ ...env, signupVerifyEmailFrom: "2026-01-31T00:00:00Z" });
+    expect(mustVerifyEmail(policy, "2026-01-30T23:59:59Z")).toBe(false);
+    expect(mustVerifyEmail(policy, "2026-01-31T00:00:00Z")).toBe(true);
+    expect(mustVerifyEmail(signupPolicyFromEnv(env), new Date())).toBe(false);
+    expect(() => signupPolicyFromEnv({ ...env, signupVerifyEmailFrom: "soon" })).toThrow(
+      "SIGNUP_VERIFY_EMAIL_FROM",
+    );
   });
 });

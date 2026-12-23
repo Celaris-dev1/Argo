@@ -6,6 +6,7 @@ import {
   isMessagingEmail,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  mustVerifyEmail,
   signupPolicyFromEnv,
 } from "@argo/core";
 import type { PrismaClient, SecurityEventType } from "@argo/db";
@@ -65,6 +66,8 @@ export interface AuthEnv {
   webOrigin: string;
   signupsEnabled: string | undefined;
   signupAllowlist: string | undefined;
+  /** Accounts created from this time on must verify their email before they can sign in. */
+  signupVerifyEmailFrom?: string;
   extraOrigins?: string[];
   /** SHA-256 signing certificate fingerprints of Android apps allowed to use this server's passkeys. */
   androidAppCertFingerprints?: string[];
@@ -247,7 +250,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
           if (!policy.enabled) return { error: "REGISTRATION_CLOSED" };
           if (!env.oidc?.allowSignupBypass && !emailAllowed(email, policy.allowlist))
             return { error: "EMAIL_NOT_ALLOWED" };
-          if (!env.oidc?.allowSignupBypass && policy.allowlist.length > 0 && !verified)
+          if (!env.oidc?.allowSignupBypass && mustVerifyEmail(policy, new Date()) && !verified)
             return { error: "EMAIL_VERIFICATION_REQUIRED" };
           return;
         }
@@ -413,14 +416,17 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
               message: "Email is not allowed to register",
             });
           }
-          if (policy.allowlist.length > 0 && !env.email) {
+          requireEmailVerification = mustVerifyEmail(policy, new Date());
+          if (requireEmailVerification && !env.email) {
             throw new APIError("BAD_REQUEST", {
               message: "Registration requires email delivery",
             });
           }
-          requireEmailVerification = policy.allowlist.length > 0;
         } else if (policy) {
-          requireEmailVerification = policy.allowlist.length > 0;
+          const found = await ctx.context.internalAdapter.findUserByEmail(
+            String(ctx.body?.email ?? "").toLowerCase(),
+          );
+          requireEmailVerification = mustVerifyEmail(policy, found?.user.createdAt ?? new Date());
         }
         const { findSession, updateUser } = ctx.context.internalAdapter;
         // Return a request-local override; mutating the shared auth options
@@ -461,7 +467,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
                     if (accounts.some((account) => account.providerId === "oidc")) return session;
                   }
                   policy ??= signupPolicyFromEnv(env);
-                  return policy.allowlist.length === 0 ? session : null;
+                  return mustVerifyEmail(policy, session.user.createdAt) ? null : session;
                 },
               },
             },
@@ -526,7 +532,11 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
                 message: "Email verification required",
               });
             }
-            if (!user.emailVerified && policy.allowlist.length > 0 && !bypassAllowlist) {
+            if (
+              !user.emailVerified &&
+              mustVerifyEmail(policy, user.createdAt) &&
+              !bypassAllowlist
+            ) {
               throw new APIError("FORBIDDEN", {
                 code: "EMAIL_VERIFICATION_REQUIRED",
                 message: "Email verification required",

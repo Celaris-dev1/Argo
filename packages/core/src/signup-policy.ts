@@ -44,12 +44,30 @@ export function signupsOpen(enabled: string | undefined): boolean {
   return enabled !== "false" && enabled !== "0";
 }
 
+export interface SignupPolicy {
+  enabled: boolean;
+  allowlist: string[];
+  /** Accounts created from this time on must verify their email. Older ones keep signing in. */
+  verifyEmailFrom?: Date;
+}
+
 export function signupPolicyFromEnv(input: {
   signupsEnabled: string | undefined;
   signupAllowlist: string | undefined;
-}): { enabled: boolean; allowlist: string[] } {
+  signupVerifyEmailFrom?: string | undefined;
+}): SignupPolicy {
+  const verifyEmailFrom = input.signupVerifyEmailFrom?.trim();
+  if (verifyEmailFrom && Number.isNaN(Date.parse(verifyEmailFrom)))
+    throw new Error("SIGNUP_VERIFY_EMAIL_FROM must be a date, such as 2026-01-31T00:00:00Z");
   return {
     enabled: signupsOpen(input.signupsEnabled),
     allowlist: parseAllowlist(input.signupAllowlist),
+    ...(verifyEmailFrom ? { verifyEmailFrom: new Date(verifyEmailFrom) } : {}),
   };
+}
+
+/** Whether an unverified account created at this time may not sign in yet. */
+export function mustVerifyEmail(policy: SignupPolicy, createdAt: Date | string): boolean {
+  if (policy.allowlist.length > 0) return true;
+  return policy.verifyEmailFrom !== undefined && new Date(createdAt) >= policy.verifyEmailFrom;
 }
