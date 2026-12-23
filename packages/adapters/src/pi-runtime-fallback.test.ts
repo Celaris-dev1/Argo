@@ -3442,6 +3442,30 @@ describe("Pi runtime first-output watchdog", () => {
     expect(await outcome).toContainEqual({ type: "text", text: "Backup answer." });
   });
 
+  it("keeps waiting for the primary when no backup can take over", async () => {
+    vi.useFakeTimers();
+    let primarySignal: AbortSignal | undefined;
+    const primaryStream = hungStream(primary);
+    providerState.stream.mockImplementation(
+      (_target: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
+        primarySignal = options.signal;
+        return primaryStream;
+      },
+    );
+    const input = request(backup());
+    input.resolveFallbackModel = async () => {
+      throw new Error("no connection");
+    };
+    const outcome = run(input);
+    await vi.advanceTimersByTimeAsync(DEFAULT_MODEL_FIRST_OUTPUT_TIMEOUT_MS * 3);
+    expect(primarySignal?.aborted).toBe(false);
+    const done = message(primary, [{ type: "text", text: "Slow answer." }], "stop");
+    primaryStream.push({ type: "done", reason: "stop", message: done });
+    primaryStream.end(done);
+    expect(await outcome).toContainEqual({ type: "text", text: "Slow answer." });
+    expect(providerState.stream).toHaveBeenCalledTimes(1);
+  });
+
   it("can be disabled by the operator", async () => {
     vi.useFakeTimers();
     vi.stubEnv("MODEL_FIRST_OUTPUT_TIMEOUT_MS", "0");

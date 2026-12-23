@@ -1,5 +1,5 @@
 import type { AgentRunRequest } from "@argo/adapter-kit";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as ComputerLifecycleModule from "./computer-lifecycle.js";
 import { createRunExecutor } from "./executor.js";
 import { OAUTH_RECONNECT_REQUIRED_ERROR, serializeModelSecret } from "./pi-oauth.js";
@@ -66,10 +66,12 @@ async function runTurn({
   primaryConnected,
   backupConnected = true,
   deploymentDefault = false,
+  roles = [PRIMARY, BACKUP],
 }: {
   primaryConnected: boolean;
   backupConnected?: boolean;
   deploymentDefault?: boolean;
+  roles?: { provider: string; modelId: string }[];
 }) {
   const run: Record<string, unknown> = {
     id: "run-1",
@@ -212,12 +214,13 @@ async function runTurn({
       userActionAutoReviewPreference: { findUnique: vi.fn(async () => null) },
       artifact: { findMany: vi.fn(async () => []) },
     },
-    deploymentDefault
-      ? []
-      : [
-          { userId: USER_ID, role: "main", position: 0, thinkingLevel: null, ...PRIMARY },
-          { userId: USER_ID, role: "main", position: 1, thinkingLevel: null, ...BACKUP },
-        ],
+    roles.map((choice, position) => ({
+      userId: USER_ID,
+      role: "main",
+      position,
+      thinkingLevel: null,
+      ...choice,
+    })),
   );
   const finalizeRun = vi.fn(async () => ({ continuationRunId: null }));
   const executor = createRunExecutor({
@@ -260,7 +263,11 @@ describe("a main model that cannot start runs on the member's backup", () => {
     vi.stubEnv("PI_DEFAULT_MODEL", "cerberus");
     vi.stubEnv("ARGO_LOCAL_MODELS", "cerberus,qwen");
     vi.stubEnv("PI_DEFAULT_BACKUP_MODELS", "qwen,cerberus");
-    const { request } = await runTurn({ primaryConnected: false, deploymentDefault: true });
+    const { request } = await runTurn({
+      primaryConnected: false,
+      deploymentDefault: true,
+      roles: [],
+    });
     expect(request?.model).toMatchObject({ provider: "local", id: "cerberus" });
     expect(request?.fallbackModels).toEqual([{ provider: "local", id: "qwen" }]);
     // The deployment serves its own backup: resolving it must not demand a
@@ -268,6 +275,57 @@ describe("a main model that cannot start runs on the member's backup", () => {
     await expect(request?.resolveFallbackModel?.("local", "qwen")).resolves.toMatchObject({
       provider: "local",
       id: "qwen",
+    });
+  });
+
+  describe("with a backup picked from the operator's own model server", () => {
+    const picked = { provider: "local", modelId: "qwen" };
+    beforeEach(() => {
+      vi.stubEnv("PI_DEFAULT_PROVIDER", "local");
+      vi.stubEnv("PI_DEFAULT_MODEL", "cerberus");
+      vi.stubEnv("ARGO_LOCAL_MODELS", "cerberus,qwen");
+    });
+
+    it("prepares it without a member connection", async () => {
+      const { request } = await runTurn({
+        primaryConnected: false,
+        deploymentDefault: true,
+        roles: [{ provider: "local", modelId: "cerberus" }, picked],
+      });
+      expect(request?.model).toMatchObject({ provider: "local", id: "cerberus" });
+      await expect(request?.resolveFallbackModel?.("local", "qwen")).resolves.toMatchObject({
+        provider: "local",
+        id: "qwen",
+      });
+    });
+
+    it("starts on it when the provider rejects the main model's sign-in", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }),
+        ),
+      );
+      const { request } = await runTurn({
+        primaryConnected: true,
+        deploymentDefault: true,
+        roles: [PRIMARY, picked],
+      });
+      expect(request?.model).toMatchObject({ provider: "local", id: "qwen" });
+    });
+
+    it("refuses one the server does not offer", async () => {
+      const { request } = await runTurn({
+        primaryConnected: false,
+        deploymentDefault: true,
+        roles: [
+          { provider: "local", modelId: "cerberus" },
+          { provider: "local", modelId: "retired" },
+        ],
+      });
+      await expect(request?.resolveFallbackModel?.("local", "retired")).rejects.toThrow(
+        "Unknown model for that provider",
+      );
     });
   });
 
