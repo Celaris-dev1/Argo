@@ -16,7 +16,6 @@ import {
   formatSkillsCatalogInstruction,
   isBackgroundRunTrigger,
   isCallClientNonce,
-  isDiveClientNonce,
   isMessagingChannelRun,
   isOwnerStartedRun,
   isTerminal,
@@ -85,12 +84,6 @@ import {
 import { ConnectorDiscoveryCache } from "./connector-discovery-cache.js";
 import { formatCurrentTimeInstruction } from "./current-time.js";
 import { resolveDeploymentModel } from "./deployment-model.js";
-import {
-  DIVE_HISTORY_MESSAGES,
-  DIVE_INSTRUCTION,
-  diveModelChoice,
-  withDiveDisabledTools,
-} from "./dive.js";
 import type { ExecutorDeps } from "./executor-deps.js";
 import type { FleetRun } from "./fleet-tools.js";
 import { loadBotGroupDirectory, loadGroupContext } from "./group-handoff.js";
@@ -620,20 +613,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           initialBotCommandEnvironment,
         );
         // modelPinned distinguishes the captured choice from an attempt's recorded model.
-        const dive =
-          !messagingChannelRun &&
-          (run.trigger === "user" || run.trigger === "follow_up") &&
-          isDiveClientNonce(
-            messages.find((message) => message.id === run.sourceMessageId)?.clientNonce,
-          );
-        const ownModelChoice = runModelChoice(run, bot);
-        const modelChoice =
-          dive && !run.modelPinned
-            ? diveModelChoice(
-                ownModelChoice,
-                deps.deploymentModelConfigured ? resolveDeploymentModel() : null,
-              )
-            : ownModelChoice;
+        const modelChoice = runModelChoice(run, bot);
         const hasModelOverride = Boolean(modelChoice.modelProvider && modelChoice.modelId);
         const overrideCredential =
           hasModelOverride && modelChoice.modelProvider
@@ -858,7 +838,6 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
             }),
           );
         }
-        if (dive) history = history.slice(-DIVE_HISTORY_MESSAGES);
         const runDeployment = deps.deploymentModelConfigured ? resolveDeploymentModel() : null;
         const runtimeFallback = runtimeFallbackModel(deps.runtime);
         const pinError =
@@ -1209,7 +1188,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           computerKind !== "desktop" && browser.describe().capabilities.page && !heldForTakeover;
         // Small models get a core tool set (ARGO_SMALL_MODELS); everyone else keeps the bot's list.
         const runDisabledBuiltinTools = withSmallModelDisabledTools(
-          dive ? withDiveDisabledTools(bot.disabledBuiltinTools) : bot.disabledBuiltinTools,
+          bot.disabledBuiltinTools,
           runModelProvider,
           runModelId,
         );
@@ -1302,7 +1281,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
         // The creation intro only asks what the bot is for (see selectBuiltinToolsForRun),
         // so it gets no connector tools either.
         const tools =
-          run.trigger === "created" || dive ? builtins : [...builtins, ...exposedConnectorTools];
+          run.trigger === "created" ? builtins : [...builtins, ...exposedConnectorTools];
         const taskCatalogInstruction = tools.some((tool) => tool.name === "task_catalog")
           ? TASK_CATALOG_GUIDANCE
           : undefined;
@@ -1595,7 +1574,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           .filter(Boolean)
           .join("\n\n");
         const historicalContext: AgentRunRequest["history"] = [];
-        if (compactedHistory.usedLocalSummary && compactedHistory.summary && !dive) {
+        if (compactedHistory.usedLocalSummary && compactedHistory.summary) {
           historicalContext.push({
             role: "user",
             content: redactSecrets(
@@ -1604,7 +1583,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
             ),
           });
         }
-        if (recalledMemory && !dive) {
+        if (recalledMemory) {
           historicalContext.push({
             role: "user",
             content: redactSecrets(recalledMemory, runSecrets),
@@ -1722,42 +1701,38 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               // Keep an explicit executor override, but let the runtime select
               // cache-aware context for connections declaring a cache window.
               contextStrategy: deps.contextStrategy,
-              instructions: dive
-                ? [runIdentityInstruction(bot, run.trigger), DIVE_INSTRUCTION]
-                    .filter(Boolean)
-                    .join("\n\n")
-                : userTurnInstructions({
-                    botInstructions: runIdentityInstruction(bot, run.trigger),
-                    releaseNote,
-                    groupContext,
-                    messagingContext,
-                    redactedMemoryContext: memoryContext
-                      ? redactSecrets(memoryContext, runSecrets)
-                      : undefined,
-                    redactedScratchpadContext: scratchpadContext
-                      ? redactSecrets(scratchpadContext, runSecrets)
-                      : undefined,
-                    redactedTicketContext: ticketContext
-                      ? redactSecrets(ticketContext, runSecrets)
-                      : undefined,
-                    hasHistoricalContext: historicalContext.length > 0,
-                    historyRetrievalEnabled: contextStrategy !== "current",
-                    computerInstruction,
-                    pageBrowserAllowed,
-                    taskCatalogInstruction,
-                    workspaceInstruction,
-                    agentEnvironmentInstruction,
-                    botDirectory,
-                    pluginLine,
-                    agentSkillsLine,
-                    taughtSkillsLine,
-                    replyGuidance: runReplyGuidance(run.trigger),
-                    disabledBuiltinTools,
-                    offeredFleetTools: offeredFleetTools(builtins),
-                    userComputer,
-                  })
-                    .filter((instruction): instruction is string => Boolean(instruction))
-                    .join("\n\n"),
+              instructions: userTurnInstructions({
+                botInstructions: runIdentityInstruction(bot, run.trigger),
+                releaseNote,
+                groupContext,
+                messagingContext,
+                redactedMemoryContext: memoryContext
+                  ? redactSecrets(memoryContext, runSecrets)
+                  : undefined,
+                redactedScratchpadContext: scratchpadContext
+                  ? redactSecrets(scratchpadContext, runSecrets)
+                  : undefined,
+                redactedTicketContext: ticketContext
+                  ? redactSecrets(ticketContext, runSecrets)
+                  : undefined,
+                hasHistoricalContext: historicalContext.length > 0,
+                historyRetrievalEnabled: contextStrategy !== "current",
+                computerInstruction,
+                pageBrowserAllowed,
+                taskCatalogInstruction,
+                workspaceInstruction,
+                agentEnvironmentInstruction,
+                botDirectory,
+                pluginLine,
+                agentSkillsLine,
+                taughtSkillsLine,
+                replyGuidance: runReplyGuidance(run.trigger),
+                disabledBuiltinTools,
+                offeredFleetTools: offeredFleetTools(builtins),
+                userComputer,
+              })
+                .filter((instruction): instruction is string => Boolean(instruction))
+                .join("\n\n"),
               history: runtimeHistory,
               currentTurnImages,
               currentRunRequiresImageInput,
@@ -1937,7 +1912,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
           if (await consumeRunEvents(ctx, stagedEvents)) return;
           if (await interruptedByShutdown()) return;
           await completeRun(ctx);
-          if (releaseNote && !dive) {
+          if (releaseNote) {
             await deps.prisma.user
               .updateMany({
                 where: { id: run.userId },
