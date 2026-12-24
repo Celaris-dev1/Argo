@@ -28,6 +28,8 @@ const STAGING_PREFIX = "argo-workspace-";
 const STAGING_HEARTBEAT_MS = 30_000;
 /** A staging directory untouched this long belongs to a process that died. */
 export const STALE_STAGING_MS = 5 * 60_000;
+/** How long a copy that a newer save replaced is kept in case its work is needed. */
+export const SET_ASIDE_MS = 14 * 24 * 60 * 60_000;
 
 export class LocalAgentHomeStore implements AgentHomeStore {
   private readonly botWrites = new Map<string, Promise<void>>();
@@ -81,21 +83,32 @@ export class LocalAgentHomeStore implements AgentHomeStore {
 
   /**
    * Fills a staging directory beside the home, then swaps it in. An interruption leaves the
-   * previous copy, which the next access restores. Callers hold the bot's write lock.
+   * previous copy, which the next access restores. `setAside` keeps the replaced copy beside
+   * the home for `SET_ASIDE_MS`. Callers hold the bot's write lock.
    */
-  protected async replaceHome(botId: string, fill: (staging: string) => Promise<void>) {
+  protected async replaceHome(
+    botId: string,
+    fill: (staging: string) => Promise<void>,
+    { setAside = false } = {},
+  ) {
     await this.recoverInterruptedCommit(botId);
     const dest = this.botDir(botId);
     const parent = path.dirname(dest);
     const staging = path.join(parent, `.${botId}.staging-${randomUUID()}`);
-    const previous = `${dest}.previous`;
+    const previous = setAside
+      ? path.join(parent, `${setAsidePrefix(dest)}${randomUUID()}`)
+      : `${dest}.previous`;
     await mkdir(parent, { recursive: true });
     await mkdir(staging, { recursive: true });
     const stopHeartbeat = keepFresh(staging);
     try {
       await fill(staging);
       await removeTree(previous);
-      if (await pathExists(dest)) await rename(dest, previous);
+      if (await pathExists(dest)) {
+        // Its age counts from now, not from when the computer last changed it.
+        if (setAside) await utimes(dest, new Date(), new Date());
+        await rename(dest, previous);
+      }
       try {
         await rename(staging, dest);
       } catch (error) {
@@ -104,7 +117,7 @@ export class LocalAgentHomeStore implements AgentHomeStore {
         }
         throw error;
       }
-      await removeTree(previous);
+      if (!setAside) await removeTree(previous);
     } finally {
       stopHeartbeat();
       await rm(staging, { recursive: true, force: true });
@@ -123,19 +136,25 @@ export class LocalAgentHomeStore implements AgentHomeStore {
    * Removes staging directories a killed process left behind: on the data volume once nothing
    * has touched them for a while (another process may still be using them), and in the
    * system temp directory, which older releases used, once they also predate this process.
+   * Copies set aside go after `SET_ASIDE_MS`.
    */
   async removeStaleStaging(now = Date.now()): Promise<number> {
     const stale = now - STALE_STAGING_MS;
-    const [staged, homes, temporary] = await Promise.all([
+    const [staged, homes, aside, temporary] = await Promise.all([
       staleEntries(path.join(this.root, "staging"), isStagingName, stale),
       staleEntries(
         path.join(this.root, "homes"),
         (name) => name.startsWith(".") && name.includes(".staging-"),
         stale,
       ),
+      staleEntries(
+        path.join(this.root, "homes"),
+        (name) => name.startsWith(".") && name.includes(SET_ASIDE_MARK),
+        now - SET_ASIDE_MS,
+      ),
       staleEntries(tmpdir(), isStagingName, Math.min(stale, performance.timeOrigin)),
     ]);
-    const doomed = [...staged, ...homes, ...temporary];
+    const doomed = [...staged, ...homes, ...aside, ...temporary];
     await Promise.all(doomed.map((entry) => rm(entry, { recursive: true, force: true })));
     return doomed.length;
   }
@@ -257,7 +276,14 @@ export class LocalAgentHomeStore implements AgentHomeStore {
 
   /** Deletes this host's copy of a home, an interrupted save's previous copy and its revision. */
   async remove(botId: string): Promise<void> {
-    await this.withBotWrite(botId, () => this.removeCopy(botId));
+    await this.withBotWrite(botId, async () => {
+      await this.removeCopy(botId);
+      const dir = this.botDir(botId);
+      const names = await readdir(path.dirname(dir)).catch(() => [] as string[]);
+      for (const name of names)
+        if (name.startsWith(setAsidePrefix(dir)))
+          await removeTree(path.join(path.dirname(dir), name));
+    });
   }
 
   /** `remove` for callers that already hold the bot's write lock. */
@@ -613,6 +639,12 @@ function keepFresh(directory: string) {
 
 function isStagingName(name: string) {
   return name.startsWith(STAGING_PREFIX);
+}
+
+const SET_ASIDE_MARK = ".aside-";
+
+function setAsidePrefix(dir: string) {
+  return `.${path.basename(dir)}${SET_ASIDE_MARK}`;
 }
 
 async function staleEntries(parent: string, matches: (name: string) => boolean, before: number) {

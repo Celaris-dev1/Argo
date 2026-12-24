@@ -165,7 +165,10 @@ describe("computer recovery preserves live work", () => {
 
     await provisionComputer({ ...deps, home }, row.id, context);
 
-    expect(hydrate).toHaveBeenCalledWith("bot", { keepLiveCache: false });
+    expect(hydrate).toHaveBeenCalledWith("bot", {
+      keepLiveCache: false,
+      setAsideConflict: true,
+    });
     expect(hydrate.mock.invocationCallOrder[0]).toBeLessThan(
       provision.mock.invocationCallOrder[0]!,
     );
@@ -184,7 +187,10 @@ describe("computer recovery preserves live work", () => {
 
     await provisionComputer({ ...deps, home }, row.id, context);
 
-    expect(hydrate).toHaveBeenCalledWith("bot", { keepLiveCache: false });
+    expect(hydrate).toHaveBeenCalledWith("bot", {
+      keepLiveCache: false,
+      setAsideConflict: true,
+    });
     expect(hydrate.mock.invocationCallOrder[0]).toBeLessThan(
       provision.mock.invocationCallOrder[0]!,
     );

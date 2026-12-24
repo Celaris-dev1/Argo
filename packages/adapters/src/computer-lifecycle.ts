@@ -428,6 +428,7 @@ export async function provisionComputer(
     if (hydrated)
       await cache.hydrate(existing.homeKey, {
         keepLiveCache: reconnecting && existing.kind === "docker",
+        setAsideConflict: !reconnecting,
       });
     await mkdir(homePath, { recursive: true });
     await onProgress?.("recreating");
