@@ -8,7 +8,7 @@ import type { PrismaClient, SpaceKeyRecord, SpaceKeyStore } from "@argo/db";
 import { ContentDecryptionError, ContentKeyRing, LocalKeyProvider } from "@argo/db";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkpointComputerWorkspace, restoreComputerWorkspace } from "./computer-workspace.js";
-import { LocalAgentHomeStore } from "./home.js";
+import { LocalAgentHomeStore, SET_ASIDE_MS } from "./home.js";
 import {
   createAgentHomeStore,
   HomeSaveConflictError,
@@ -492,6 +492,56 @@ describe("ObjectAgentHomeStore", () => {
     },
   );
 
+  it("boots from a newer save made on another host and sets the older copy aside", async () => {
+    const { root, rows, store, otherHost } = await setup();
+    rows[0]!.kind = "docker";
+    const home = store.pathFor("bot-1");
+    await mkdir(home, { recursive: true });
+    await writeFile(path.join(home, "a.txt"), "saved here");
+    await store.revise("bot-1");
+    await writeFile(path.join(home, "late.txt"), "changed after the save");
+    const other = await otherHost();
+    await other.hydrate("bot-1", { setAsideConflict: true });
+    await writeFile(path.join(other.pathFor("bot-1"), "a.txt"), "saved there");
+    await other.revise("bot-1");
+
+    // Without a boot the computer may still be working in this copy, so it stays.
+    await expect(store.hydrate("bot-1")).rejects.toThrow(HomeSaveConflictError);
+
+    await store.hydrate("bot-1", { setAsideConflict: true });
+    expect(await readFile(path.join(home, "a.txt"), "utf8")).toBe("saved there");
+    const homes = path.join(root, "homes");
+    const [aside] = (await readdir(homes)).filter((name) => name.startsWith("."));
+    expect(await readFile(path.join(homes, aside!, "late.txt"), "utf8")).toBe(
+      "changed after the save",
+    );
+
+    // The next save and boot are ordinary again and leave the set-aside copy alone.
+    await writeFile(path.join(home, "a.txt"), "back here");
+    await store.revise("bot-1");
+    await store.hydrate("bot-1", { setAsideConflict: true });
+    expect(await (await otherHost()).readFile("bot-1", "a.txt", context)).toBe("back here");
+    await store.removeStaleStaging(Date.now() + SET_ASIDE_MS / 2);
+    expect(await readdir(homes)).toContain(aside);
+    await store.removeStaleStaging(Date.now() + 2 * SET_ASIDE_MS);
+    expect(await readdir(homes)).toEqual(["bot-1"]);
+  });
+
+  it("keeps the conflicting copy in place when the newer save cannot be downloaded", async () => {
+    const { root, rows, storage, store, otherHost } = await setup();
+    rows[0]!.kind = "docker";
+    const home = store.pathFor("bot-1");
+    await mkdir(home, { recursive: true });
+    await writeFile(path.join(home, "a.txt"), "only copy");
+    await store.revise("bot-1");
+    await (await otherHost()).commit("bot-1", await staged({ "a.txt": "newer" }), context);
+    storage.objects.clear();
+
+    await expect(store.hydrate("bot-1", { setAsideConflict: true })).rejects.toThrow();
+    expect(await readFile(path.join(home, "a.txt"), "utf8")).toBe("only copy");
+    expect(await readdir(path.join(root, "homes"))).toEqual(["bot-1"]);
+  });
+
   it("keeps an uncertain proposal when its recovery save is refused", async () => {
     const { root, rows, store, storage, records, otherHost } = await setup();
     rows[0]!.kind = "docker";
@@ -816,6 +866,7 @@ describe("ObjectAgentHomeStore", () => {
     await store.hydrate("team-2");
     await mkdir(`${store.pathFor("team-1")}.previous`, { recursive: true });
     await writeFile(path.join(`${store.pathFor("team-1")}.previous`, "a.txt"), "gone");
+    await mkdir(path.join(root, "homes", ".team-1.aside-old"), { recursive: true });
 
     await store.remove("team-1");
     await store.remove("team-1");

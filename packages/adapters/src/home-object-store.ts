@@ -218,7 +218,8 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
       // After publication, keep the live copy: the UPDATE may have committed without a
       // reply. Hydration settles it before a retry inspects the folders. A home never
       // stored keeps its only copy.
-      if (stored && (await this.localRevision(botId)) === before) await this.remove(botId);
+      if (stored && (await this.localRevision(botId)) === before)
+        await this.withBotWrite(botId, () => this.removeCopy(botId));
       throw error;
     });
     return true;
@@ -295,15 +296,27 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
   /**
    * Brings the cached copy up to the stored revision. A home never saved to object storage
    * keeps its local copy, so homes from before object storage keep working until they are
-   * migrated or next saved.
+   * migrated or next saved. A boot of a stopped computer passes `setAsideConflict`: nothing works
+   * in the copy, so one that conflicts with the stored revision (saved here, then again on
+   * another host) is set aside instead of refusing every boot.
    */
-  async hydrate(botId: string, { keepLiveCache = false } = {}): Promise<void> {
+  async hydrate(
+    botId: string,
+    { keepLiveCache = false, setAsideConflict = false } = {},
+  ): Promise<void> {
     await this.withBotWrite(botId, async () => {
       // A running computer's mounted copy can be newer than any save, so it is never replaced.
       // A folder whose revision was forgotten is not that copy, even once something recreates it.
       if (keepLiveCache && (await this.localRevision(botId)) && (await this.hasCache(botId)))
         return;
-      const { stored, local } = await this.loadCacheRevision(botId);
+      let setAside = false;
+      const { stored, local } = await this.loadCacheRevision(botId).catch(async (error) => {
+        if (!setAsideConflict || !(error instanceof HomeSaveConflictError)) throw error;
+        const current = await this.records.load(botId);
+        if (!current?.revision) throw error;
+        setAside = true;
+        return { stored: current, local: undefined };
+      });
       if (!stored?.revision) return;
       // A removed cache directory leaves its marker behind; only a present copy counts.
       if (local === stored.revision && (await this.hasCache(botId))) {
@@ -311,10 +324,13 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
         return;
       }
       const revision = stored.revision;
-      await this.replaceHome(botId, (staging) =>
-        unpackHome(this.download(stored, revision), staging, this.limits),
+      await this.replaceHome(
+        botId,
+        (staging) => unpackHome(this.download(stored, revision), staging, this.limits),
+        { setAside },
       );
       await super.writeRevision(botId, revision);
+      if (setAside) getLogger().warn("home.cache.set_aside", { "home.key": botId });
     });
   }
 
