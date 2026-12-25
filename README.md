@@ -23,8 +23,8 @@ or connect the desktop and mobile apps to your own server. Argo is in beta.
 **[→ Try Argo free at argoai.top](https://argoai.top)** — Scout is **$0**, no card and no
 API key required:
 
-- **3M uncensored tokens/day** included (Qwen + AETHOS Symbiosis v2 / Palamedes / Cerberus)
-- **5M censored tokens/day**, including **GPT-6.3 Astra** and **GPT-6.1 Sol** free
+- **1M uncensored tokens/day** included (Qwen + AETHOS Symbiosis v2 / Palamedes / Cerberus)
+- **1M censored tokens/day**, plus **1M/day shared by GPT-6.3 Astra and GPT-6.1 Sol**
 - A hosted computer for your bot, included
 
 Need more? **Navigator is $7.50/mo** (50M uncensored tokens/day) and **Desktop is $17.50/mo**. Prefer the terminal?
@@ -58,7 +58,7 @@ you to bring a paid model subscription.
 |  | **Argo** | Grok Bot | OpenBot (openbot.run) | MausBot | Rakazo |
 |---|---|---|---|---|---|
 | Free hosted tier, models included | **Yes — Scout, $0, no card** | No | No (local app is free) | No (local app is free) | No |
-| Models | **Included** — Scout: 3M uncensored tokens/day (Qwen + AETHOS), 5M censored tokens/day including GPT-6.3 Astra and GPT-6.1 Sol | Included (Grok) | Bring your own subscription | Bring your own subscription | Bring your own subscription |
+| Models | **Included** — Scout: 1M uncensored tokens/day (Qwen + AETHOS), 1M censored tokens/day, and 1M/day shared by GPT-6.3 Astra and GPT-6.1 Sol | Included (Grok) | Bring your own subscription | Bring your own subscription | Bring your own subscription |
 | Hosted price to start | **$0** (Navigator $7.50/mo, Desktop $17.50/mo) | $30+/mo (bundled subscription) | €20–€100/mo hosted servers | Paid cloud/team plans | $15/mo Standard |
 | Open source / self-host | **Yes — Apache-2.0, Docker** | No | Yes, local-first | Yes, local-first | Public GitHub repo, hosted-first |
 
