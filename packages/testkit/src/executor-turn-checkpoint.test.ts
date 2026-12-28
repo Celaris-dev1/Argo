@@ -1034,6 +1034,8 @@ describe("executor paused transcript", () => {
       });
       try {
         const state = fixture(model.model, false, toolName);
+        // A scheduled run asks nobody; one another system started still waits for an answer.
+        state.run.trigger = "webhook";
         await state.executor.continueRun(state.run.id, "fixture-worker");
         expect(
           pause === "request_takeover" ? state.pauseRunForTakeover : state.pauseRunForInput,

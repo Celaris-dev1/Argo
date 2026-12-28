@@ -551,7 +551,12 @@ export interface AgentRunRequest {
     connectionId?: string,
   ) => Promise<AgentRunModel>;
   /** Persist the selected backup against the active run lease before requesting it. */
-  onModelChange?: (provider: string, modelId: string) => Promise<void>;
+  onModelChange?: (
+    provider: string,
+    modelId: string,
+    /** The account behind the model that failed needs its owner: a refused key or no credit. */
+    accountFailed?: boolean,
+  ) => Promise<void>;
   /** Resolve an explicitly requested helper model within the active user and space scope. */
   resolveModel?: (provider: string, modelId: string) => Promise<AgentRunModel>;
   resumeFromCheckpoint?: string;
@@ -569,6 +574,10 @@ export interface AgentRunRequest {
   allowSilentEmpty?: boolean;
   /** Contextual fallback when a non-silent run produces no written response. */
   emptyResponseText?: string;
+  /** The bot wrote or changed its plan for this run. */
+  onPlan?: (plan: string) => Promise<void>;
+  /** Whether nobody is there to answer, so a question would only stall the run. */
+  personAway?: () => Promise<boolean>;
   executeTool?: (
     name: string,
     args: Record<string, unknown>,

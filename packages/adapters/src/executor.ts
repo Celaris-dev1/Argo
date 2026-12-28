@@ -113,6 +113,7 @@ import {
 import { modelAcceptsImageInput } from "./model-vision.js";
 import { usesNativeShell } from "./native-shell.js";
 import { paymentWalletConnected } from "./payment-wallets.js";
+import { isPersonAway, UNATTENDED_INSTRUCTION } from "./person-away.js";
 import { LOCAL_PROVIDER_ID } from "./pi-local-provider.js";
 import { isRetiredModelCredentialError } from "./pi-oauth.js";
 import { loadPurchaseRedactions } from "./purchase-service.js";
@@ -165,6 +166,7 @@ import {
   resolveRunModel,
   runtimeFallbackModel,
 } from "./run-model.js";
+import { reportModelAccountFailed } from "./run-model-notice.js";
 import { createReplyState } from "./run-progress.js";
 import { DELEGATED_EMPTY_NOTICE, runAllowsSilentEmpty, runReplyGuidance } from "./run-replies.js";
 import {
@@ -216,6 +218,7 @@ import {
 import { loadAgentTicketContext } from "./ticket-context.js";
 import { appendToolCompletionAudit } from "./tool-completion-audit.js";
 import { createWebProvider } from "./web-provider-factory.js";
+import { loadWorkMemory, saveRunPlan } from "./work-memory.js";
 import { startWorkStatusPulse } from "./work-status.js";
 
 export function createRunExecutor(executorDeps: ExecutorDeps) {
@@ -899,17 +902,21 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
               env: process.env,
             }).backups
           : [];
-        const loadBackups = () =>
-          Promise.resolve(
-            scripted ? [] : mainModel.backups.length ? mainModel.backups : deploymentBackups,
-          );
+        // A member's own backups go first. The deployment's follow, because backups on the same
+        // account as the main model fail with it when that account runs out or is closed.
+        const backupChoices = [
+          ...mainModel.backups,
+          ...deploymentBackups.filter(
+            (backup) =>
+              !mainModel.backups.some(
+                (own) => own.provider === backup.provider && own.modelId === backup.modelId,
+              ),
+          ),
+        ];
+        const loadBackups = () => Promise.resolve(scripted ? [] : backupChoices);
         // Deployment backups are served by the deployment, like the default
         // itself; no member connection stands behind them to resolve.
-        const isDeploymentBackup = (choice: ModelRoleChoice) =>
-          !mainModel.backups.length &&
-          deploymentBackups.some(
-            (backup) => backup.provider === choice.provider && backup.modelId === choice.modelId,
-          );
+        const isDeploymentBackup = (choice: ModelRoleChoice) => deploymentBackups.includes(choice);
         // Backups that could not start here are not offered again once the model runs.
         const backupsUnavailable = new Set<ModelRoleChoice>();
         // A main model with no connection, or whose provider refused its sign-in, runs on the
@@ -1558,11 +1565,25 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
             !thread.groupId ? loadBotGroupDirectory(deps.prisma, run) : undefined,
           ]);
         const { userTimeZone, releaseNote } = userContext;
+        // Outside chats and calls stay apart from the bot's own working record.
+        const [workMemory, personAway] =
+          scripted || messagingChannelRun || voiceCall || turnCheckpoint
+            ? [undefined, false]
+            : await Promise.all([
+                ownerStartedRun || run.trigger === "routine" || run.retryOfRunId
+                  ? loadWorkMemory(deps.prisma, run, {
+                      includeOwnSteps: fence > 1 && approvedEffects.length === 0,
+                    })
+                  : undefined,
+                isPersonAway(deps.prisma, run),
+              ]);
         const botDirectory =
           [renderBotDirectory(teammates), groupDirectory].filter(Boolean).join("\n\n") || undefined;
         const prompt = [
           replyContext,
           run.trigger === "reaction" && replyContext ? undefined : basePrompt,
+          workMemory ? redactSecrets(workMemory, runSecrets) : undefined,
+          personAway ? UNATTENDED_INSTRUCTION : undefined,
           takeoverResume?.promptNote,
           approvalContinuation,
           // A hang-up turn is read, not heard: no spoken-reply constraint.
@@ -1781,7 +1802,15 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
                     const key = fallbackKey(provider, modelId, connectionId);
                     if (!fallbackModelKeys.has(key))
                       throw new Error("Backup model is not selected");
-                    if (isDeploymentBackup({ provider, modelId }))
+                    const choice = fallbackModels.find(
+                      (candidate) =>
+                        fallbackKey(
+                          candidate.provider,
+                          candidate.modelId,
+                          candidate.credentialId,
+                        ) === key,
+                    );
+                    if (choice && isDeploymentBackup(choice))
                       return resolveDeploymentRunModel(
                         modelDeps,
                         { userId: run.userId, spaceId: run.spaceId },
@@ -1795,19 +1824,12 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
                       modelId,
                       (values) => runSecrets.push(...values),
                       true,
-                      fallbackModels.find(
-                        (candidate) =>
-                          fallbackKey(
-                            candidate.provider,
-                            candidate.modelId,
-                            candidate.credentialId,
-                          ) === key,
-                      )?.thinkingLevel ?? null,
+                      choice?.thinkingLevel ?? null,
                       connectionId,
                     );
                   }
                 : undefined,
-              onModelChange: async (provider, modelId) => {
+              onModelChange: async (provider, modelId, accountFailed) => {
                 if (!fallbackModelIds.has(fallbackKey(provider, modelId))) {
                   throw new Error("Backup model is not selected");
                 }
@@ -1825,7 +1847,10 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
                 }
                 activeModel["model.provider"] = provider;
                 activeModel["model.id"] = modelId;
+                if (accountFailed && credential) await reportModelAccountFailed(ctx, credential);
               },
+              onPlan: (plan) => saveRunPlan(deps.prisma, run, redactSecrets(plan, runSecrets)),
+              personAway: () => isPersonAway(deps.prisma, run),
               resumeFromCheckpoint: takeoverResume?.checkpoint,
               turnCheckpoint,
               onCheckpoint: async (capture, executionId) => {

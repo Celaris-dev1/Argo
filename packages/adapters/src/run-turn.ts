@@ -68,7 +68,7 @@ import {
   runPromotesMidTurnNarration,
   TOOL_STEPS_WITHOUT_RESPONSE,
 } from "./run-replies.js";
-import { scheduleRoutineRetry } from "./run-routines.js";
+import { scheduleRunRetry } from "./run-routines.js";
 import { applyTool } from "./run-tools.js";
 import { withRuntimeCleanup } from "./runtime-stream.js";
 import {
@@ -967,7 +967,7 @@ export async function failRun(
   if (run.routineId && refusal) {
     await backOffRoutineAfterAccountError(deps, run.routineId, new Date(), refusal.resetAt);
   }
-  const retrying = !failed.continuationRunId && (await scheduleRoutineRetry(deps, run, error));
+  const retrying = !failed.continuationRunId && (await scheduleRunRetry(deps, run, error));
   if (runSendsFinishNotification(run.trigger) && !failed.continuationRunId && !retrying) {
     await notifyRun(deps, run, {
       kind: "failure",

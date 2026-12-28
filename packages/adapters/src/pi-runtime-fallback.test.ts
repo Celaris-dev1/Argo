@@ -1491,7 +1491,11 @@ describe("Pi runtime ordered model fallback", () => {
 
     const events = await run(input);
 
-    expect(input.onModelChange).toHaveBeenCalledExactlyOnceWith(backupA.provider, backupA.id);
+    expect(input.onModelChange).toHaveBeenCalledExactlyOnceWith(
+      backupA.provider,
+      backupA.id,
+      false,
+    );
     expect(events.filter((event) => event.type === "progress")).toEqual([]);
   });
 

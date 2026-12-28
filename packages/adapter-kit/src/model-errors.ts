@@ -104,6 +104,13 @@ export function isModelCredentialRejected(error: unknown): boolean {
   );
 }
 
+/** The account behind the connection has no credit or quota left; its owner has to act. */
+export function isModelAccountExhausted(error: unknown): boolean {
+  const { text, statuses } = errorFacts(error);
+  if (statuses.has(401)) return false;
+  return statuses.has(402) || isAccountExhaustion(text, statuses);
+}
+
 /** Only provider availability failures may advance the user's explicit chain. */
 export function isRetryableProviderUnavailable(error: unknown): boolean {
   const { text, statuses } = errorFacts(error);
@@ -144,11 +151,8 @@ export function isRetryableProviderUnavailable(error: unknown): boolean {
     (!insufficientBalance && /invalid_request/.test(text))
   )
     return false;
-  if (statuses.has(402)) {
-    return /quota|billing|credit|payment limit|insufficient (?:funds|balance)|insufficient_balance_error/.test(
-      text,
-    );
-  }
+  // Payment required says the account cannot be served, whatever language its message is in.
+  if (statuses.has(402)) return true;
   if (
     [408, 429].some((status) => statuses.has(status)) ||
     [...statuses].some((status) => status >= 500 && status < 600)
