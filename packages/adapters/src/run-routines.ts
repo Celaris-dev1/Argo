@@ -1,5 +1,6 @@
 import type { JobPublisher } from "@argo/adapter-kit";
 import {
+  ModelOutputError,
   routineJobKey,
   routineRetryJob,
   routineWakeupJob,
@@ -7,13 +8,18 @@ import {
   TransientModelError,
 } from "@argo/adapter-kit";
 import {
+  connectorToolRequiresApproval,
   displayName,
   expandSkillReferencesInPrompt,
   isOneShotRoutineCrons,
   nextRoutineRunDateAcross,
+  toolRequiresApproval,
 } from "@argo/core";
+import type { PrismaClient, Run } from "@argo/db";
+import { Prisma, RUN_TURN_CHECKPOINT_KIND } from "@argo/db";
 import { getLogger } from "@argo/logging";
 import { sanitizedError } from "@argo/logging/monitoring";
+import { builtinAgentTools } from "./builtin-tools.js";
 import { protectedComputerLifecycleRefusal } from "./desktop-command-guard.js";
 import type { ExecutorDeps } from "./executor-deps.js";
 import { routineRunModelPin } from "./model-selection.js";
@@ -25,6 +31,9 @@ import { listAgentSkillRecords } from "./skill-tools.js";
 
 /** A routine run stopped by a transient model error gets one more try this much later. */
 const ROUTINE_RETRY_DELAY_MS = 12 * 60_000;
+
+/** Work a person is waiting on carries on sooner, once a short model outage has had time to pass. */
+const INTERRUPTED_RUN_RETRY_DELAY_MS = 45_000;
 
 /** The retry is skipped when the routine's next occurrence is this close; that run covers it. */
 const ROUTINE_RETRY_NEXT_RUN_WINDOW_MS = 30 * 60_000;
@@ -43,43 +52,192 @@ function routineNextRunIsNear(nextRunAt: Date | null, retryAt: number): boolean 
   return Boolean(nextRunAt && nextRunAt.getTime() - retryAt <= ROUTINE_RETRY_NEXT_RUN_WINDOW_MS);
 }
 
+/** Tools of the bot's own that change something outside its computer and this chat. */
+const OUTSIDE_EFFECT_TOOLS = new Set([
+  "browser_act",
+  "call_user",
+  "computer_act",
+  "connect_agent",
+  "handoff_to_bot",
+  "message_agent",
+  "message_bot",
+  "paid_request",
+  "request_purchase",
+  "spawn_bot",
+]);
+
 /**
- * Queue one later retry of a routine run that a transient model error stopped before it posted
- * a message or called a tool. Effects are keyed to their run, so a retry after either could
- * repeat them. Returns whether a retry was queued.
+ * Whether the run may have changed something outside its computer and this chat. Effects are keyed
+ * to their run, so a retry could repeat a sent mail or a payment; it then waits for the person.
  */
-export async function scheduleRoutineRetry(
+async function changedSomethingOutside(prisma: PrismaClient, runId: string): Promise<boolean> {
+  const effects = await prisma.externalEffect.findMany({
+    where: { runId, status: { in: ["approved", "executing", "uncertain", "completed"] } },
+    distinct: ["kind"],
+    select: { kind: true, batchActions: true },
+  });
+  const batches = effects.some((effect) => Array.isArray(effect.batchActions))
+    ? await prisma.externalEffect.findMany({
+        where: {
+          runId,
+          status: { in: ["approved", "executing", "uncertain", "completed"] },
+          batchActions: { not: Prisma.AnyNull },
+        },
+        select: { batchActions: true },
+      })
+    : [];
+  if (
+    batches.some(({ batchActions }) => {
+      const actions = Array.isArray(batchActions) ? batchActions : [];
+      return (
+        actions.length === 0 ||
+        actions.some(
+          (action) => typeof action !== "string" || connectorToolRequiresApproval(action),
+        )
+      );
+    })
+  )
+    return true;
+  return effects.some(({ kind, batchActions }) => {
+    if (kind === RUN_TURN_CHECKPOINT_KIND || Array.isArray(batchActions)) return false;
+    if (OUTSIDE_EFFECT_TOOLS.has(kind)) return true;
+    const builtin = builtinAgentTools.some((tool) => tool.name === kind);
+    return builtin ? toolRequiresApproval(kind, false) : connectorToolRequiresApproval(kind);
+  });
+}
+
+/**
+ * Carry on once, later, with work a passing model failure cut short. The new run reads what this
+ * one did (see loadWorkMemory) and continues from there. Not queued when this one changed
+ * something outside. Returns whether a retry was queued.
+ */
+export async function scheduleRunRetry(
   deps: ExecutorDeps,
   run: {
     id: string;
-    threadId: string;
     trigger: string;
     routineId: string | null;
     retryOfRunId: string | null;
   },
   error: unknown,
 ): Promise<boolean> {
+  if (run.trigger === "routine") return scheduleRoutineRetry(deps, run, error);
   if (
-    run.trigger !== "routine" ||
-    !run.routineId ||
+    (run.trigger !== "user" && run.trigger !== "follow_up") ||
     run.retryOfRunId ||
-    !(error instanceof TransientModelError)
+    !(error instanceof TransientModelError || error instanceof ModelOutputError)
   ) {
     return false;
   }
   try {
+    if (await changedSomethingOutside(deps.prisma, run.id)) return false;
+    await deps.jobs.enqueue(
+      routineRetryJob(run.id, new Date(Date.now() + INTERRUPTED_RUN_RETRY_DELAY_MS)),
+    );
+    return true;
+  } catch (scheduleError) {
+    getLogger().error("interrupted run retry schedule", scheduleError);
+    return false;
+  }
+}
+
+/** Start the run that carries on from one a person was waiting for, unless they moved on. */
+async function continueInterruptedRun(deps: ExecutorDeps, failed: Run) {
+  let next: { id: string } | null;
+  try {
+    next = await deps.prisma.$transaction(async (tx) => {
+      // The lock a new message takes, so one sent at this moment is either seen here or waits.
+      await tx.$queryRaw`SELECT id FROM threads WHERE id = ${failed.threadId} FOR UPDATE`;
+      const laterRun = await tx.run.findFirst({
+        where: {
+          threadId: failed.threadId,
+          trigger: { not: "routine" },
+          createdAt: { gt: failed.createdAt },
+        },
+        select: { id: true },
+      });
+      const bot = await tx.bot.findUnique({
+        where: { id: failed.botId },
+        select: { archivedAt: true },
+      });
+      const task = await tx.task.findUnique({
+        where: { id: failed.taskId },
+        select: { prompt: true },
+      });
+      if (laterRun || !bot || bot.archivedAt || !task) return null;
+      const retryTask = await tx.task.create({
+        data: {
+          spaceId: failed.spaceId,
+          botId: failed.botId,
+          threadId: failed.threadId,
+          userId: failed.userId,
+          prompt: task.prompt,
+          status: "queued",
+        },
+      });
+      return tx.run.create({
+        data: {
+          spaceId: failed.spaceId,
+          botId: failed.botId,
+          threadId: failed.threadId,
+          taskId: retryTask.id,
+          userId: failed.userId,
+          status: "queued",
+          trigger: failed.trigger,
+          sourceMessageId: failed.sourceMessageId,
+          retryOfRunId: failed.id,
+          ...retryModelPin(failed),
+        },
+        select: { id: true },
+      });
+    });
+  } catch (error) {
+    // retryOfRunId is unique: another delivery of this job already queued the retry.
+    if (isUniqueViolation(error)) return;
+    throw error;
+  }
+  if (!next) return;
+  await deps.jobs.enqueue(runContinueJob(next.id)).catch((error) => {
+    // The queued run is durable; the recovery scan starts it if this wake was missed.
+    getLogger().error("interrupted run continuation", error);
+  });
+}
+
+/** A run keeps the model it was pinned to; an unpinned one chooses again. */
+function retryModelPin(failed: Run) {
+  return failed.modelPinned
+    ? {
+        modelProvider: failed.modelProvider,
+        modelId: failed.modelId,
+        thinkingLevel: failed.thinkingLevel,
+        modelPinned: true,
+      }
+    : {};
+}
+
+/** The scheduled half of {@link scheduleRunRetry}. */
+async function scheduleRoutineRetry(
+  deps: ExecutorDeps,
+  run: {
+    id: string;
+    routineId: string | null;
+    retryOfRunId: string | null;
+  },
+  error: unknown,
+): Promise<boolean> {
+  if (!run.routineId || run.retryOfRunId || !(error instanceof TransientModelError)) {
+    return false;
+  }
+  try {
     const retryAt = Date.now() + ROUTINE_RETRY_DELAY_MS;
-    const [routine, toolCalls, botMessages] = await Promise.all([
+    const [routine, changedOutside] = await Promise.all([
       deps.prisma.routine.findUnique({
         where: { id: run.routineId },
         select: { nextRunAt: true },
       }),
-      deps.prisma.event.count({ where: { runId: run.id, type: "agent.tool.called" } }),
-      deps.prisma.message.count({
-        where: { threadId: run.threadId, runId: run.id, role: "bot" },
-      }),
+      changedSomethingOutside(deps.prisma, run.id),
     ]);
-    if (!routine || toolCalls > 0 || botMessages > 0) return false;
+    if (!routine || changedOutside) return false;
     if (routineNextRunIsNear(routine.nextRunAt, retryAt)) return false;
     await deps.jobs.enqueue(routineRetryJob(run.id, new Date(retryAt)));
     return true;
@@ -333,14 +491,9 @@ export async function notifyRoutineRetryAttemptsExhausted(deps: ExecutorDeps, ru
 
 export async function retryRoutineRun(deps: ExecutorDeps, runId: string) {
   const failed = await deps.prisma.run.findUnique({ where: { id: runId } });
-  if (
-    !failed?.routineId ||
-    failed.trigger !== "routine" ||
-    failed.status !== "failed" ||
-    failed.retryOfRunId
-  ) {
-    return;
-  }
+  if (failed?.status !== "failed" || failed.retryOfRunId) return;
+  if (failed.trigger !== "routine") return continueInterruptedRun(deps, failed);
+  if (!failed.routineId) return;
   const routine = await deps.prisma.routine.findUnique({
     where: { id: failed.routineId },
     select: {
@@ -435,14 +588,7 @@ export async function retryRoutineRun(deps: ExecutorDeps, runId: string) {
           trigger: "routine",
           routineId: failed.routineId,
           retryOfRunId: failed.id,
-          ...(failed.modelPinned
-            ? {
-                modelProvider: failed.modelProvider,
-                modelId: failed.modelId,
-                thinkingLevel: failed.thinkingLevel,
-                modelPinned: true,
-              }
-            : {}),
+          ...retryModelPin(failed),
         },
       });
     });

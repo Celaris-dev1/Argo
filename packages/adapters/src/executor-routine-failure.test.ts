@@ -29,8 +29,8 @@ interface Scenario {
   routineNotify?: boolean;
   notifyOnFinish?: boolean;
   nextRunAt?: Date | null;
-  toolCalls?: number;
-  botMessages?: number;
+  /** Recorded steps by tool, as the retry decision reads them. */
+  steps?: Array<{ kind: string; batchActions?: string[] }>;
   retryEnqueueFails?: boolean;
   unreadChats?: number;
   badgeFails?: boolean;
@@ -97,7 +97,6 @@ async function failRun(scenario: Scenario) {
       })),
     },
     chatGroup: { findMany: vi.fn(async () => []) },
-    event: { count: vi.fn(async () => scenario.toolCalls ?? 0) },
     bot: {
       findUniqueOrThrow: vi.fn(async () => ({
         id: run.botId,
@@ -131,7 +130,6 @@ async function failRun(scenario: Scenario) {
     message: {
       findMany: vi.fn(async () => []),
       findUnique: vi.fn(async () => null),
-      count: vi.fn(async () => scenario.botMessages ?? 0),
     },
     task: { findUniqueOrThrow: vi.fn(async () => ({ id: run.taskId, prompt: "Sweep the inbox" })) },
     computer: { updateMany: vi.fn(async () => ({ count: 1 })) },
@@ -185,7 +183,14 @@ async function failRun(scenario: Scenario) {
     vaultCredential: { findMany: vi.fn(async () => []) },
     agentSkill: { findMany: vi.fn(async () => []) },
     scratchpadItem: { findMany: vi.fn(async () => []) },
-    externalEffect: { findMany: vi.fn(async () => []) },
+    externalEffect: {
+      findMany: vi.fn(
+        async (query?: { distinct?: string[]; where?: { batchActions?: unknown } }) =>
+          query?.distinct || query?.where?.batchActions
+            ? (scenario.steps ?? []).map((step) => ({ batchActions: null, ...step }))
+            : [],
+      ),
+    },
     artifact: { findMany: vi.fn(async () => []) },
     $transaction: vi.fn(async () => null),
   };
@@ -303,8 +308,17 @@ describe("retrying a routine run after a transient model failure", () => {
   it.each([
     ["a permanent error", { error: new Error("Invalid API key") }],
     ["a run that was already a retry", { error: overloaded(), retryOfRunId: "run-0" }],
-    ["a run that called a tool", { error: overloaded(), toolCalls: 1 }],
-    ["a run that posted a message", { error: overloaded(), botMessages: 1 }],
+    ["a run that messaged another bot", { error: overloaded(), steps: [{ kind: "message_bot" }] }],
+    ["a run that sent a mail", { error: overloaded(), steps: [{ kind: "GMAIL_SEND_EMAIL" }] }],
+    [
+      "a run that sent a mail in a batch",
+      {
+        error: overloaded(),
+        steps: [
+          { kind: "connector_batch", batchActions: ["GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL"] },
+        ],
+      },
+    ],
     [
       "a run whose next occurrence is near",
       { error: overloaded(), nextRunAt: new Date(NOW.getTime() + 40 * MINUTE) },
@@ -331,11 +345,39 @@ describe("retrying a routine run after a transient model failure", () => {
     );
   });
 
-  it("does not schedule a routine retry for a chat run", async () => {
-    const { retries } = await failRun({ error: overloaded(), trigger: "user" });
+  it("retries a run that only worked on its own computer", async () => {
+    const { retries } = await failRun({
+      error: overloaded(),
+      steps: [{ kind: "shell" }, { kind: "write_file" }, { kind: "browser_navigate" }],
+    });
 
-    expect(retries).toEqual([]);
+    expect(retries).toHaveLength(1);
   });
+
+  it("carries on sooner with work a person is waiting for", async () => {
+    const { retries, send } = await failRun({ error: overloaded(), trigger: "user" });
+
+    expect(retries).toEqual([
+      expect.objectContaining({
+        name: "routine.retry",
+        availableAt: new Date(NOW.getTime() + 45_000),
+      }),
+    ]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a permanent error", { error: new Error("Invalid API key") }],
+    ["a run that was already a retry", { error: overloaded(), retryOfRunId: "run-0" }],
+    ["a run that sent a mail", { error: overloaded(), steps: [{ kind: "GMAIL_SEND_EMAIL" }] }],
+  ] satisfies Array<[string, Scenario]>)(
+    "does not repeat a person's request after %s",
+    async (_label, scenario) => {
+      const { retries } = await failRun({ ...scenario, trigger: "user" });
+
+      expect(retries).toEqual([]);
+    },
+  );
 });
 
 describe("backing off a routine after its model connection refuses it", () => {

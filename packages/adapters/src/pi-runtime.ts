@@ -431,8 +431,8 @@ export class PiAgentRuntime implements AgentRuntime {
             agent.state.model = target.model;
             contextPolicy = contextPolicyFor(target);
           },
-          onSwitch: async (target) => {
-            await request.onModelChange?.(target.config.provider, target.config.id);
+          onSwitch: async (target, accountFailed) => {
+            await request.onModelChange?.(target.config.provider, target.config.id, accountFailed);
             activeStreamTarget = target;
             contextPolicy = contextPolicyFor(target);
             host.activeModel = target;

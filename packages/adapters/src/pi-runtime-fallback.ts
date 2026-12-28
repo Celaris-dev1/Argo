@@ -1,5 +1,6 @@
 import type { AgentRunRequest, ConnectorTool } from "@argo/adapter-kit";
 import {
+  isModelAccountExhausted,
   isModelCredentialRejected,
   isRetryableProviderUnavailable,
   isTransientModelError,
@@ -82,7 +83,8 @@ export interface FallbackStreamState {
    * to continue them. Absent where nothing asks (subagents), so a cut there is not continued.
    */
   cutReplies?: WeakMap<AssistantMessage["content"], CutReplyReason>;
-  onSwitch(target: RuntimeModelTarget): Promise<void>;
+  /** `accountFailed`: the failed model's account needs its owner, so a retry could never help. */
+  onSwitch(target: RuntimeModelTarget, accountFailed?: boolean): Promise<void>;
   onContextLimit(contextWindow: number): void;
   isProviderFailure(message: AssistantMessage): boolean;
   /** Set once a provider rejected replayed thinking signatures; see thinking-signatures.ts. */
@@ -772,7 +774,10 @@ export function fallbackAwareModelStream(
               if (failIfAborted(target)) return;
               if (next) {
                 state.messagesBeforeSwitch = context.messages.length;
-                await state.onSwitch(next);
+                await state.onSwitch(
+                  next,
+                  isModelCredentialRejected(event.error) || isModelAccountExhausted(event.error),
+                );
                 if (failIfAborted(target)) return;
                 // A raised budget or lower thinking level fitted the failed model, not this one.
                 outputBudget = undefined;

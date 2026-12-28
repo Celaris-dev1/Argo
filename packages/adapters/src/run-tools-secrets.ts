@@ -25,6 +25,7 @@ import {
   resolveRequestSecretDestination,
   sameSecretDestination,
 } from "./bot-secrets.js";
+import { isPersonAway, nobodyHereResult } from "./person-away.js";
 import { addRunSecrets, pauseForSecret, persistTurnCheckpoint } from "./run-context.js";
 import { recordEffect } from "./run-effects.js";
 import { renewRunLease } from "./run-lifecycle.js";
@@ -288,6 +289,9 @@ export const secretTools: ToolHandlers = {
           : uncertainEffectResult(name);
       }
       return settleUncertainEffect(deps.prisma, recordedForAsk.effect.id, "request_secret");
+    }
+    if (await isPersonAway(deps.prisma, run)) {
+      return call.finish({ error: nobodyHereResult(String(args.label ?? "a protected value")) });
     }
     if (!(await renewRunLease(deps, runId, ctx.workerId, ctx.fence))) {
       return pauseForSecret(ctx);

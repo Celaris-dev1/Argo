@@ -20,6 +20,7 @@ import {
 import { HELPER_TAB_ARG } from "./browser-tools.js";
 import { CAPTCHA_SOLVE_NOTE, isCaptchaTakeover } from "./captcha-policy.js";
 import { shortenToolResultText } from "./context-selection.js";
+import { nobodyHereResult } from "./person-away.js";
 import type { PiAgentRuntimeOptions } from "./pi-runtime.js";
 import { sanitizeSensitiveText } from "./pi-runtime-errors.js";
 import { clipToolResultContent, clipToolResultText } from "./pi-runtime-limits.js";
@@ -28,7 +29,7 @@ import { executeSubagent } from "./pi-runtime-subagent.js";
 import { parametersFor, prepareFleetArguments } from "./pi-runtime-tool-parameters.js";
 import { recordPiTelemetryContent, withPiTelemetrySpan } from "./pi-telemetry.js";
 import type { RunPlan } from "./run-plan.js";
-import { updateRunPlan } from "./run-plan.js";
+import { renderRunPlan, updateRunPlan } from "./run-plan.js";
 import { PAGE_BROWSER_TOOL_NAMES } from "./run-tool-selection.js";
 import { VERBATIM_TOOL_RESULTS } from "./runtime-context.js";
 import { SCHEDULE_TOOL_NAMES } from "./schedule-tools.js";
@@ -428,6 +429,12 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
                     details: { captcha: true, reason },
                   };
                 }
+                if (await host.request.personAway?.()) {
+                  return {
+                    content: [{ type: "text", text: nobodyHereResult(reason) }],
+                    details: { nobodyHere: true, reason },
+                  };
+                }
                 host.pausePending = true;
                 host.queue.push({
                   type: "takeover",
@@ -442,6 +449,8 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
               }
               if (tool.name === "plan" && host.plan) {
                 const text = updateRunPlan(host.plan, args);
+                if (host.depth === 0 && host.plan.items.length > 0)
+                  await host.request.onPlan?.(renderRunPlan(host.plan));
                 return { content: [{ type: "text", text }], details: { plan: text } };
               }
               if (tool.name === "ask_user") {
@@ -455,6 +464,13 @@ function toAgentTool(tool: ConnectorTool, host: ToolHost, exposedName: string): 
                   new Set(options).size !== options.length
                 ) {
                   throw new Error("ask_user requires two to four unique, non-empty options");
+                }
+                if (await host.request.personAway?.()) {
+                  const asked = `${String(args.question ?? "")} (${options.join(" / ")})`;
+                  return {
+                    content: [{ type: "text", text: nobodyHereResult(asked) }],
+                    details: { nobodyHere: true, question: args.question },
+                  };
                 }
                 host.pausePending = true;
                 host.queue.push({
