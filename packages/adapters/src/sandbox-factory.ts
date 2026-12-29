@@ -2,6 +2,7 @@ import type { SandboxProvider } from "@argo/adapter-kit";
 import { SandboxKind } from "@argo/contracts";
 import { BoatSandboxProvider } from "./boat-sandbox.js";
 import { BoxdSandboxProvider } from "./boxd-sandbox.js";
+import { BoxliteSandboxProvider } from "./boxlite-sandbox.js";
 import { CreateOSSandboxProvider } from "./createos-sandbox.js";
 import { DaytonaSandboxProvider } from "./daytona-sandbox.js";
 import { assertHostCommandsAllowed, DesktopSandboxProvider } from "./desktop-sandbox.js";
@@ -38,6 +39,7 @@ export interface SandboxProviderOptions {
   boatApiUrl?: string;
   boxdApiKey?: string;
   boxdOrg?: string;
+  boxliteApiKey?: string;
   kubernetesNamespace?: string;
   kubernetesRuntimeClassName?: string;
   kubernetesComputerImage?: string;
@@ -60,7 +62,16 @@ export interface SandboxProviderOptions {
 }
 
 function missingRemoteKey(
-  provider: "novita" | "e2b" | "daytona" | "createos" | "boat" | "boxd" | "railway" | "wuying",
+  provider:
+    | "novita"
+    | "e2b"
+    | "daytona"
+    | "createos"
+    | "boat"
+    | "boxd"
+    | "boxlite"
+    | "railway"
+    | "wuying",
   envName: string,
 ): SandboxProvider {
   return new NoneSandboxProvider(
@@ -76,7 +87,7 @@ export async function createSandboxProvider(
   const parsed = SandboxKind.safeParse(kind);
   if (!parsed.success) {
     throw new Error(
-      `Unknown SANDBOX_PROVIDER "${kind}". Use none | docker | e2b | novita | daytona | createos | boat | boxd | railway | kubernetes | wuying | desktop | fake.`,
+      `Unknown SANDBOX_PROVIDER "${kind}". Use none | docker | e2b | novita | daytona | createos | boat | boxd | boxlite | railway | kubernetes | wuying | desktop | fake.`,
     );
   }
   const sandboxKind = parsed.data;
@@ -115,6 +126,9 @@ export async function createSandboxProvider(
     case "boxd":
       if (!opts.boxdApiKey?.trim()) return missingRemoteKey("boxd", "BOXD_API_KEY");
       return new BoxdSandboxProvider({ apiKey: opts.boxdApiKey, org: opts.boxdOrg });
+    case "boxlite":
+      if (!opts.boxliteApiKey?.trim()) return missingRemoteKey("boxlite", "BOXLITE_API_KEY");
+      return new BoxliteSandboxProvider({ apiKey: opts.boxliteApiKey });
     case "railway":
       if (!opts.railwayApiToken?.trim()) return missingRemoteKey("railway", "RAILWAY_API_TOKEN");
       if (!opts.railwayEnvironmentId?.trim())
@@ -176,7 +190,7 @@ export async function createSandboxProvider(
     default: {
       const _exhaustive: never = sandboxKind;
       throw new Error(
-        `Unknown SANDBOX_PROVIDER "${_exhaustive}". Use none | docker | e2b | novita | daytona | createos | boat | boxd | railway | kubernetes | wuying | desktop | fake.`,
+        `Unknown SANDBOX_PROVIDER "${_exhaustive}". Use none | docker | e2b | novita | daytona | createos | boat | boxd | boxlite | railway | kubernetes | wuying | desktop | fake.`,
       );
     }
   }

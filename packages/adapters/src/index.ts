@@ -25,6 +25,7 @@ export {
   storeBotSecret,
 } from "./bot-secrets.js";
 export * from "./boxd-sandbox.js";
+export * from "./boxlite-sandbox.js";
 export * from "./browser-emulator.js";
 export * from "./browser-provider-factory.js";
 export * from "./browser-tools.js";

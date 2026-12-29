@@ -49,6 +49,7 @@ export const SandboxKind = z.enum([
   "createos",
   "boat",
   "boxd",
+  "boxlite",
   "railway",
   "kubernetes",
   "wuying",
