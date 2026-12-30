@@ -78,6 +78,9 @@ ARGO_LOCAL_MAX_TOKENS=4096
 ARGO_LOCAL_VISION_MODELS=qwen3-vl
 ```
 
+To retire a model without breaking chats already set to it, keep it in `ARGO_LOCAL_MODELS` and add
+it to `ARGO_LOCAL_UNOFFERED_MODELS`. It leaves the model lists for everyone who has not chosen it.
+
 The loopback default is suitable when running Argo from a source checkout. From containers,
 prefer a stable LAN RFC1918 address (not Compose service DNS alone). On Docker Desktop,
 `host.docker.internal` also works.

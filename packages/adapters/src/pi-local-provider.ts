@@ -61,7 +61,16 @@ function tokenLimit(name: string, fallback: number): number {
 
 /** Comma-separated model ids exactly as the local server names them. */
 function localModelIds(): string[] {
-  return (process.env.ARGO_LOCAL_MODELS ?? "")
+  return modelIdList(process.env.ARGO_LOCAL_MODELS);
+}
+
+/** Models the operator still runs for whoever chose them, but offers to nobody new. */
+export function isUnofferedLocalModel(id: string): boolean {
+  return modelIdList(process.env.ARGO_LOCAL_UNOFFERED_MODELS).includes(id);
+}
+
+function modelIdList(value: string | undefined): string[] {
+  return (value ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter((id) => id.length > 0);

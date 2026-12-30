@@ -567,6 +567,22 @@ describe("models agents can run", () => {
     expect(offeredCatalog(entries, new Set(["google:gemini-2.5-flash"]))).toEqual([entries[0]]);
   });
 
+  it("offers a resting deployment model only to accounts that already saved it", () => {
+    vi.stubEnv("ARGO_LOCAL_UNOFFERED_MODELS", "resting-model, other-resting");
+    try {
+      const entries = [
+        { provider: "local", id: "resting-model" },
+        { provider: "local", id: "working-model" },
+        // Someone's own connection may serve a model of the same name.
+        { provider: "openai-compatible", id: "resting-model" },
+      ];
+      expect(offeredCatalog(entries)).toEqual(entries.slice(1));
+      expect(offeredCatalog(entries, new Set(["local:resting-model"]))).toEqual(entries);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("judges live ids the catalog does not bundle by their id", () => {
     expect(hiddenCatalogModel({ provider: "openrouter", id: "fixture/live:batch" })).toBe(true);
     expect(hiddenCatalogModel({ provider: "openrouter", id: "fixture/live" })).toBe(false);
