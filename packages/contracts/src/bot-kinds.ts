@@ -110,6 +110,9 @@ export const DEFAULT_STARTERS = [
   "Send me a morning briefing every day at 8am with news on topics I care about",
 ] as const;
 
+/** One-tap follow-ups to a new member's first answer. */
+export const DAILY_JOB_STARTERS = ["Do this every day at 8am", DEFAULT_STARTERS[3]] as const;
+
 /** Starters for a bot made from a kind, matched by its untouched instructions; otherwise the defaults. */
 export function startersFor(instructions: string | null | undefined): readonly string[] {
   const kind = instructions
