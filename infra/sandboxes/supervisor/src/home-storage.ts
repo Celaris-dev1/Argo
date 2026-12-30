@@ -4,10 +4,22 @@
  * space, or only makes empty folders, so a run can start and the bot can clean up.
  */
 export function resolveMaxHomeMb(value = process.env.ARGO_MAX_HOME_MB): number {
+  return wholeMegabytes("ARGO_MAX_HOME_MB", value);
+}
+
+/**
+ * The same cap for /tmp, which lives on the Docker host's own disk rather than with the homes. It
+ * protects that disk, so no plan or space is exempt. Off unless ARGO_MAX_TMP_MB is set.
+ */
+export function resolveMaxTmpMb(value = process.env.ARGO_MAX_TMP_MB): number {
+  return wholeMegabytes("ARGO_MAX_TMP_MB", value);
+}
+
+function wholeMegabytes(name: string, value: string | undefined): number {
   if (value === undefined || value.trim() === "") return 0;
   const mb = Number(value);
   if (!Number.isSafeInteger(mb) || mb < 0) {
-    throw new Error("ARGO_MAX_HOME_MB must be a whole number of megabytes, or 0 for off");
+    throw new Error(`${name} must be a whole number of megabytes, or 0 for off`);
   }
   return mb;
 }
@@ -99,17 +111,29 @@ export function forgetHomeStorage(key: string) {
   cache.delete(key);
 }
 
-/** A command already running is stopped once the home passes the cap by this much. */
+/** A command already running is stopped once the home or /tmp passes its cap by this much. */
 export const RUNNING_OVERRUN_MB = 512;
+
+const gb = (mb: number) => (mb / 1024).toFixed(1);
 
 /** Why a running command must stop, or undefined while the home is within the cap plus overrun. */
 export function homeStorageOverrun(usedMb: number | undefined, maxMb = resolveMaxHomeMb()) {
+  return overrun("this computer's storage", usedMb, maxMb);
+}
+
+export function tmpStorageOverrun(usedMb: number | undefined, maxMb = resolveMaxTmpMb()) {
+  return overrun("this computer's /tmp", usedMb, maxMb);
+}
+
+function overrun(what: string, usedMb: number | undefined, maxMb: number) {
   if (maxMb <= 0 || usedMb === undefined || usedMb < maxMb + RUNNING_OVERRUN_MB) return undefined;
-  const gb = (mb: number) => (mb / 1024).toFixed(1);
-  return `Stopped: this computer's storage passed its limit (${gb(usedMb)} GB of ${gb(maxMb)} GB) while the command ran. Delete files you no longer need, then try again.`;
+  return `Stopped: ${what} passed its limit (${gb(usedMb)} GB of ${gb(maxMb)} GB) while the command ran. Delete files you no longer need, then try again.`;
 }
 
 export function homeStorageRefusal(verdict: { usedMb: number; maxMb: number }): string {
-  const gb = (mb: number) => (mb / 1024).toFixed(1);
   return `This computer's storage is full (${gb(verdict.usedMb)} GB of ${gb(verdict.maxMb)} GB). Delete files you no longer need (rm, or find large ones with du -sh ~/* | sort -h), then try again.`;
+}
+
+export function tmpStorageRefusal(verdict: { usedMb: number; maxMb: number }): string {
+  return `This computer's /tmp is full (${gb(verdict.usedMb)} GB of ${gb(verdict.maxMb)} GB). Delete temporary files you no longer need (rm, or find large ones with du -sh /tmp/* | sort -h), then try again. Keep files that matter in your home folder.`;
 }

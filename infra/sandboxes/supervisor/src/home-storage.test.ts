@@ -7,6 +7,9 @@ import {
   isCleanupCommand,
   parseDuMb,
   resolveMaxHomeMb,
+  resolveMaxTmpMb,
+  tmpStorageOverrun,
+  tmpStorageRefusal,
 } from "./home-storage.js";
 
 describe("home storage cap", () => {
@@ -68,5 +71,22 @@ describe("home storage overrun while a command runs", () => {
     expect(homeStorageOverrun(undefined, 3072)).toBeUndefined();
     expect(homeStorageOverrun(9000, 0)).toBeUndefined();
     expect(homeStorageOverrun(3072 + 512, 3072)).toContain("3.5 GB of 3.0 GB");
+  });
+});
+
+describe("temporary files cap", () => {
+  it("is off unless configured, apart from the home cap", () => {
+    expect(resolveMaxTmpMb(undefined)).toBe(0);
+    expect(resolveMaxTmpMb("1024")).toBe(1024);
+    expect(() => resolveMaxTmpMb("1g")).toThrow("ARGO_MAX_TMP_MB");
+  });
+
+  it("refuses a full /tmp, says where to look, and stops a runaway command", async () => {
+    const full = await checkHomeStorage("t:tmp", async () => 1500, 1024, 1);
+    expect(full).toEqual({ ok: false, usedMb: 1500, maxMb: 1024 });
+    if (!full.ok) expect(tmpStorageRefusal(full)).toContain("/tmp is full (1.5 GB of 1.0 GB)");
+    expect(tmpStorageOverrun(1024 + 511, 1024)).toBeUndefined();
+    expect(tmpStorageOverrun(1024 + 512, 1024)).toContain("/tmp passed its limit");
+    expect(tmpStorageOverrun(9000, 0)).toBeUndefined();
   });
 });
