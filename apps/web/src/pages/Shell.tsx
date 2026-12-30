@@ -5,7 +5,7 @@ import type {
   ThreadMessage,
   VoiceStatus,
 } from "@argo/contracts";
-import { startersFor } from "@argo/contracts";
+import { DAILY_JOB_STARTERS, startersFor } from "@argo/contracts";
 import {
   answerableAskMessageIds,
   channelMessageSender,
@@ -15,6 +15,7 @@ import {
   isActive,
   isRunWorking,
   memberName,
+  offersDailyJob,
   prettyModelName,
 } from "@argo/core";
 import { fetchFresh, writeSaved } from "@argo/core/query";
@@ -442,6 +443,12 @@ function SpaceShell() {
     (activeSnapshot?.messages.length ?? 0) === 0 &&
     !activeSnapshot?.olderCursor &&
     !composerRunning;
+  const showDailyJob = offersDailyJob({
+    snapshot: activeSnapshot,
+    running: composerRunning,
+    botCount: bots.length,
+    routines: active && thread.routinesBotId === active.id ? thread.routines : undefined,
+  });
   const transcriptArtifactTarget = useMemo<ArtifactTarget>(
     () => (inGroup ? { groupId: groupId ?? "" } : { botId: active?.id ?? "" }),
     [active?.id, groupId, inGroup],
@@ -1003,9 +1010,9 @@ function SpaceShell() {
                 <Trans>Teaching in progress. Stop teaching before sending a new message.</Trans>
               </div>
             ) : null}
-            {showStarters && !recordingSkill && active ? (
+            {(showStarters || showDailyJob) && !recordingSkill && active ? (
               <StarterTasks
-                starters={startersFor(active.instructions)}
+                starters={showDailyJob ? DAILY_JOB_STARTERS : startersFor(active.instructions)}
                 onPick={(text) => {
                   writeComposerDraft(`bot:${active.id}`, text);
                   setStarterPick((n) => n + 1);

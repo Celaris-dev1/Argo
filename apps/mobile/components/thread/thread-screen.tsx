@@ -59,6 +59,7 @@ import { SelectTextSheet } from "../select-text-sheet";
 import { ThreadComposer } from "../thread-composer";
 import { ThreadErrorNotice, ThreadFetchErrorNotice } from "../thread-error-notice";
 import { createThreadHeaderStyles } from "../thread-header-styles";
+import { DailyJobOffer } from "./daily-job-offer";
 import { QuoteSheet } from "./quote-sheet";
 import { ThreadComposerDock } from "./thread-composer-dock";
 import { BotActionsModal, useThreadHeader } from "./thread-header";
@@ -592,6 +593,16 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
             attachments.setPendingAttachments((current) => current.filter((item) => item.id !== id))
           }
         >
+          {botId ? (
+            <DailyJobOffer
+              key={botId}
+              botId={botId}
+              snapshot={snap}
+              running={working}
+              botCount={mentionBots.length}
+              onPick={(text) => composer.composerRef.current?.insert(text)}
+            />
+          ) : null}
           <ThreadComposer
             key={threadKey}
             ref={composer.composerRef}

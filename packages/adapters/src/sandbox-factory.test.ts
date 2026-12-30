@@ -32,6 +32,7 @@ describe("createSandboxProvider", () => {
     expect((await createSandboxProvider("createos", {})).describe().id).toBe("none");
     expect((await createSandboxProvider("boat", {})).describe().id).toBe("none");
     expect((await createSandboxProvider("boxd", {})).describe().id).toBe("none");
+    expect((await createSandboxProvider("boxlite", {})).describe().id).toBe("none");
     await expect(
       (await createSandboxProvider("e2b", {})).provision({ botId: "b", homePath: "/tmp" }, ctx),
     ).rejects.toThrow(/E2B_API_KEY/);
@@ -51,6 +52,9 @@ describe("createSandboxProvider", () => {
     expect(
       (await createSandboxProvider("boxd", { boxdApiKey: "test-boxd-key" })).describe().id,
     ).toBe("boxd");
+    expect(
+      (await createSandboxProvider("boxlite", { boxliteApiKey: "test-boxlite-key" })).describe().id,
+    ).toBe("boxlite");
   });
 
   it("refuses the desktop provider in a production server process", async () => {
@@ -111,7 +115,7 @@ describe("createSandboxProvider", () => {
 
   it("throws on unknown provider", async () => {
     await expect(createSandboxProvider("bogus", {})).rejects.toThrow(
-      'Unknown SANDBOX_PROVIDER "bogus". Use none | docker | e2b | novita | daytona | createos | boat | boxd | railway | kubernetes | wuying | desktop | fake.',
+      'Unknown SANDBOX_PROVIDER "bogus". Use none | docker | e2b | novita | daytona | createos | boat | boxd | boxlite | railway | kubernetes | wuying | desktop | fake.',
     );
   });
 

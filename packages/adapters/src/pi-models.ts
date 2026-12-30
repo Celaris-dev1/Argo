@@ -7,7 +7,11 @@ import {
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import { LOCAL_PROVIDER_ID, registerLocalProvider } from "./pi-local-provider.js";
+import {
+  isUnofferedLocalModel,
+  LOCAL_PROVIDER_ID,
+  registerLocalProvider,
+} from "./pi-local-provider.js";
 import { applyPiModelCompatibility } from "./pi-model-compat.js";
 import { loadProviderOAuth, SUBSCRIPTION_SIGN_IN_PROVIDERS } from "./pi-oauth.js";
 import {
@@ -87,6 +91,7 @@ export function catalogModelServesAgents(
   if (model.id.endsWith(":batch")) return false;
   // OpenCode's free tier only answers its own app; the registry prices those models at zero.
   if (provider === "opencode" && model.cost?.input === 0 && model.cost.output === 0) return false;
+  if (provider === LOCAL_PROVIDER_ID && isUnofferedLocalModel(model.id)) return false;
   return !UNSERVED_MODEL_IDS[provider]?.has(model.id);
 }
 

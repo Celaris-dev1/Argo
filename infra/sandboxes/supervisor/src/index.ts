@@ -73,6 +73,9 @@ import {
   isCleanupCommand,
   parseDuMb,
   resolveMaxHomeMb,
+  resolveMaxTmpMb,
+  tmpStorageOverrun,
+  tmpStorageRefusal,
 } from "./home-storage.js";
 import { checkHostMemory, memoryRefusal } from "./memory-gate.js";
 import type { ScreenAssignment } from "./supervisor-logic.js";
@@ -495,23 +498,35 @@ app.post("/computers/:id/exec", async (c) => {
     const message = error instanceof Error ? error.message : String(error);
     return c.json({ stdout: "", stderr: message, code: 1 }, 200);
   }
-  const measureHome = async () =>
+  const measure = async (path: string) =>
     parseDuMb(
-      (await runContainerCommand(container, ["du", "-sxm", "/home/argo"], { timeoutMs: 20_000 }))
-        .stdout,
+      (await runContainerCommand(container, ["du", "-sxm", path], { timeoutMs: 20_000 })).stdout,
     );
+  const measureHome = () => measure("/home/argo");
+  const measureTmp = () => measure("/tmp");
+  const tmpKey = `${id}:tmp`;
   const cleanup = isCleanupCommand(body.argv);
   // The space id was checked against the container's identity above.
   // The caller is authenticated, so its word that this person's storage is uncapped is trusted.
   const unlimitedStorage =
     c.req.header("x-argo-unlimited-storage") === "1" ||
     hasUnlimitedHomeStorage(c.req.header("x-argo-space-id"));
+  const watchHome = !cleanup && !unlimitedStorage && resolveMaxHomeMb() > 0;
+  const watchTmp = !cleanup && resolveMaxTmpMb() > 0;
   if (cleanup) {
     forgetHomeStorage(id);
-  } else if (!unlimitedStorage) {
-    const storage = await checkHomeStorage(id, measureHome);
-    if (!storage.ok)
-      return c.json({ stdout: "", stderr: homeStorageRefusal(storage), code: 1 }, 200);
+    forgetHomeStorage(tmpKey);
+  } else {
+    const [home, tmp] = await Promise.all([
+      watchHome ? checkHomeStorage(id, measureHome) : ({ ok: true } as const),
+      watchTmp ? checkHomeStorage(tmpKey, measureTmp, resolveMaxTmpMb()) : ({ ok: true } as const),
+    ]);
+    const stderr = !home.ok
+      ? homeStorageRefusal(home)
+      : !tmp.ok
+        ? tmpStorageRefusal(tmp)
+        : undefined;
+    if (stderr) return c.json({ stdout: "", stderr, code: 1 }, 200);
   }
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -542,17 +557,22 @@ app.post("/computers/:id/exec", async (c) => {
             ],
             timeoutMs,
             // One long command (an SDK download, an unzip) can fill the shared disk on its own.
-            ...(cleanup || unlimitedStorage || resolveMaxHomeMb() <= 0
-              ? {}
-              : {
+            ...(watchHome || watchTmp
+              ? {
                   stopWhen: {
                     everyMs: HOME_WATCH_MS,
                     check: async () => {
                       forgetHomeStorage(id);
-                      return homeStorageOverrun(await measureHome().catch(() => undefined));
+                      forgetHomeStorage(tmpKey);
+                      const [home, tmp] = await Promise.all([
+                        watchHome ? measureHome().catch(() => undefined) : undefined,
+                        watchTmp ? measureTmp().catch(() => undefined) : undefined,
+                      ]);
+                      return homeStorageOverrun(home) ?? tmpStorageOverrun(tmp);
                     },
                   },
-                }),
+                }
+              : {}),
             onOutput: (chunk) => {
               if (!chunk.data) return;
               if (chunk.stream === "stderr") streamedStderr += chunk.data;

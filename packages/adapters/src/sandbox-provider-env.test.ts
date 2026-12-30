@@ -74,6 +74,15 @@ describe("resolveSandboxProvider", () => {
     });
   });
 
+  it("keeps BoxLite when its API key is set", () => {
+    expect(resolveSandboxProvider({ SANDBOX_PROVIDER: "boxlite" })).toBe("none");
+    const env = { SANDBOX_PROVIDER: "boxlite", BOXLITE_API_KEY: "test-boxlite-key" };
+    expect(resolveSandboxProvider(env)).toBe("boxlite");
+    expect(sandboxProviderOptionsFromEnv(env)).toMatchObject({
+      boxliteApiKey: "test-boxlite-key",
+    });
+  });
+
   it("keeps CreateOS when its API key is set", () => {
     expect(
       resolveSandboxProvider({
