@@ -933,14 +933,21 @@ export class BoxliteSandboxProvider implements SandboxProvider {
   }
 
   private async remove(idOrName: string) {
-    try {
-      await this.call(`/boxes/${idOrName}?force=true`, {
-        method: "DELETE",
-        repeatable: true,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    while (true) {
+      try {
+        await this.call(`/boxes/${idOrName}?force=true`, {
+          method: "DELETE",
+          repeatable: true,
+          signal,
+        });
+        return;
+      } catch (error) {
+        if (isNotFound(error)) return;
+        // The box is still starting, stopping, or being deleted by an earlier request.
+        if (!(error instanceof BoxliteApiError && error.status === 409)) throw error;
+      }
+      await delay(250, undefined, { signal });
     }
   }
 

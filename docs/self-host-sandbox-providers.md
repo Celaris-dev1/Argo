@@ -10,7 +10,7 @@ for the sharing and persistence contract.
 | --- | --- | --- |
 | Local Docker computers | `SANDBOX_PROVIDER=docker` | `SANDBOX_SUPERVISOR_TOKEN`, computer image, Docker socket for supervisor |
 | UI only, no computers | `SANDBOX_PROVIDER=none` | No provider credential; published-images Compose still requires `SANDBOX_SUPERVISOR_TOKEN` |
-| Managed remote desktop | `e2b` / `novita` / `daytona` / `boat` / `boxd` | `SANDBOX_SUPERVISOR_TOKEN` (published-images Compose), matching API key (and optional URL knobs for Daytona/Boat) |
+| Managed remote desktop | `e2b` / `novita` / `daytona` / `boat` / `boxd` / `boxlite` | `SANDBOX_SUPERVISOR_TOKEN` (published-images Compose), matching API key (and optional URL knobs for Daytona/Boat) |
 | One pod per computer on your own cluster | `SANDBOX_PROVIDER=kubernetes` | API and worker running in the cluster, a namespace and a Role that can create, read, delete and exec into pods |
 
 Published-images [Compose](../infra/compose/docker-compose.images.yml) defaults to **`docker`**.
@@ -215,6 +215,7 @@ Set `SANDBOX_PROVIDER` to exactly one of:
 | `daytona` | `DAYTONA_API_KEY` | Optional `DAYTONA_API_URL`, `DAYTONA_TARGET`, `DAYTONA_SNAPSHOT` |
 | `boat` | `BOAT_API_KEY` | Optional `BOAT_API_URL` (see `.env.example`) |
 | `boxd` | `BOXD_API_KEY` | Optional `BOXD_ORG` to create computers in a boxd organization |
+| `boxlite` | `BOXLITE_API_KEY` | Hosted boxes, 1 CPU and 2 GB each |
 | `createos` | `CREATEOS_SANDBOX_API_KEY` | Optional `CREATEOS_SANDBOX_BASE_URL`, `CREATEOS_SANDBOX_SHAPE`, `CREATEOS_SANDBOX_ROOTFS` |
 | `railway` | `RAILWAY_API_TOKEN` and `RAILWAY_ENVIRONMENT_ID` | Optional `RAILWAY_SANDBOX_REGION`; `RAILWAY_MAX_WORKSPACE_FILE_BYTES` (default 64 MiB) caps each workspace file Argo reads or saves. Railway supplies the environment ID when Argo runs there; see the [Railway template](../infra/railway/README.md) |
 | `wuying` | `WUYING_*` (below) | One existing Wuying cloud computer (Windows) |
@@ -225,7 +226,7 @@ the web UI. They require egress to the provider. For air-gapped hosts prefer
 
 A run starts its computer only when it first uses a computer tool. With idle sleep on,
 a computer suspends after `SANDBOX_IDLE_MS` idle. On providers that bill while running
-(E2B, Daytona, Boat, boxd, CreateOS, Railway), it also suspends after `COMPUTER_MAX_ACTIVE_MS`
+(E2B, Daytona, Boat, boxd, BoxLite, CreateOS, Railway), it also suspends after `COMPUTER_MAX_ACTIVE_MS`
 (default 2 hours) up in one stretch, even with background work or an open screen, unless
 a run is executing on it, a user is in control of its screen, or a coding agent CLI (Codex,
 Claude Code, OpenCode) wrote its session within the last `SANDBOX_IDLE_MS`. An agent waiting
@@ -374,6 +375,22 @@ The desktop is served on the machine's own public HTTPS address; every screen an
 still needs its own token, which the desktop gateway checks. Stopping a computer suspends it
 with its memory, so programs it was running continue when it resumes.
 
+### BoxLite computers
+
+BoxLite computers hold no BoxLite credentials. They start from a checkpoint,
+`argo-computer-<hash>`, with the desktop tools and a browser installed, built the same way as
+Boat's: once in the background when missing, from a fresh box that is deleted afterwards. To
+build it ahead of the first computer:
+
+```bash
+BOXLITE_API_KEY=<deployment key> pnpm sandbox:boxlite-checkpoint
+```
+
+The desktop is served on the box's own public HTTPS address; every screen and terminal still
+needs its own token, which the desktop gateway checks. Stopping a computer shuts it down: files
+stay, and programs it was running end. BoxLite's own idle stop is off, so Argo decides when a
+computer sleeps.
+
 ## Verify a provider change
 
 After changing provider or keys (from the published-images drop directory that
@@ -384,7 +401,7 @@ docker compose --env-file .env -f docker-compose.images.yml up -d
 curl -fsS http://127.0.0.1:3100/internal/health
 ```
 
-Confirm `sandbox` equals the intended provider (`e2b`, `novita`, `daytona`, `boat`, or `boxd`).
+Confirm `sandbox` equals the intended provider (`e2b`, `novita`, `daytona`, `boat`, `boxd`, or `boxlite`).
 HTTP 200 alone does not verify a remote provider: a missing API key falls back to `sandbox: "none"`.
 A present but invalid key still reports the selected provider. Open a bot's computer to verify
 provisioning and desktop access.

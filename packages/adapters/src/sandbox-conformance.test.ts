@@ -8,6 +8,7 @@ import {
   routeFakeBoatDownloads,
 } from "./boat-sandbox.test-support.js";
 import { fakeBoxdProvider } from "./boxd-sandbox.test-support.js";
+import { fakeBoxliteProvider } from "./boxlite-sandbox.test-support.js";
 import { toComputerRef } from "./computer-support.js";
 import { DesktopSandboxProvider } from "./desktop-sandbox.js";
 import { FakeSandboxProvider } from "./fake-sandbox.js";
@@ -68,6 +69,7 @@ describe("sandbox conformance", () => {
       new FakeSandboxProvider(),
       fakeBoat(),
       fakeBoxdProvider(),
+      fakeBoxliteProvider(),
       emulatedNovita().provider(),
       new DesktopSandboxProvider(),
       new FakeWuyingDesktop().provider(),
@@ -89,6 +91,7 @@ describe("sandbox conformance", () => {
       new FakeSandboxProvider(),
       fakeBoat(),
       fakeBoxdProvider(),
+      fakeBoxliteProvider(),
       emulatedNovita().provider(),
       new DesktopSandboxProvider({ root }),
     ];
@@ -259,6 +262,7 @@ describe("sandbox conformance", () => {
       new FakeSandboxProvider(),
       fakeBoat(),
       fakeBoxdProvider(),
+      fakeBoxliteProvider(),
       emulatedNovita().provider(),
       new DesktopSandboxProvider({ root }),
     ];
