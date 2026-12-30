@@ -107,7 +107,7 @@ export const DEFAULT_STARTERS = [
   "Research my top three competitors and how they price",
   "Build a landing page for my product and run it",
   "Find the cheapest flight from Lagos to London next month",
-  "Send me a morning briefing every day at 8am with news on topics I care about",
+  "Give me a morning briefing every day at 8am with news on topics I care about",
 ] as const;
 
 /** One-tap follow-ups to a new member's first answer. */
