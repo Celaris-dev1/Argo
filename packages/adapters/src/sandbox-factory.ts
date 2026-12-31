@@ -40,8 +40,8 @@ export interface SandboxProviderOptions {
   boxdApiKey?: string;
   boxdOrg?: string;
   boxliteApiKey?: string;
-  /** The provider for these people's computers; everyone else's use the deployment's own. */
-  forUsers?: { kind: string; userIds: string[] };
+  /** The provider for these people's computers, or single computers; the rest use the deployment's own. */
+  forUsers?: { kind: string; ids: string[] };
   kubernetesNamespace?: string;
   kubernetesRuntimeClassName?: string;
   kubernetesComputerImage?: string;

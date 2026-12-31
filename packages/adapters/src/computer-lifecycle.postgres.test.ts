@@ -68,7 +68,7 @@ describePostgres("Team Computer takeover recovery (PostgreSQL)", () => {
       new FakeSandboxProvider(),
       new DesktopSandboxProvider(),
       async () => false,
-      { provider: fakeBoxliteProvider(), ownerIds },
+      { provider: fakeBoxliteProvider(), ids: ownerIds },
     );
     const deps = {
       prisma,

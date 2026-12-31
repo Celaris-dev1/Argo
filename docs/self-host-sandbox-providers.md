@@ -393,8 +393,9 @@ computer sleeps.
 
 ## A second provider for some people
 
-`SANDBOX_PROVIDER_FOR_USERS=boxlite:USER_ID,USER_ID` keeps the deployment on Docker but runs the
-computers those people own on another provider, with its key set as usual. A computer moves the next
+`SANDBOX_PROVIDER_FOR_USERS=boxlite:USER_ID,COMPUTER_ID` keeps the deployment on Docker but runs all
+the computers those people own, and any single computer listed, on another provider, with its key set
+as usual. A computer moves the next
 time it starts after sleeping, from its saved files; programs installed outside its home do not
 come along. To move back, remove the ids but keep `boxlite:` until those computers have slept once.
 

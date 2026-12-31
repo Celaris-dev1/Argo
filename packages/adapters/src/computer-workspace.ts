@@ -437,7 +437,16 @@ export async function checkpointRunComputerWorkspace(
   computer: ComputerRef,
   context: AdapterContext,
 ): Promise<string | undefined> {
-  if (computerRecord.scope !== "team" || mountsServerHome(computer.kind)) {
+  if (deps.home instanceof LocalAgentHomeStore && mountsServerHome(computer.kind)) {
+    // The files already live on this server's disk; only their stored copy is behind. Uploading a
+    // large home can outlast the run's stall limit, so the run never waits for it. If this process
+    // stops first, the idle job saves the computer before it sleeps.
+    void checkpointAndRecordComputerWorkspace(deps, computerRecord, computer, context).catch(
+      (error) => getLogger().warn("computer.checkpoint_deferred", { error }),
+    );
+    return undefined;
+  }
+  if (computerRecord.scope !== "team") {
     return checkpointAndRecordComputerWorkspace(deps, computerRecord, computer, context);
   }
   const now = new Date();

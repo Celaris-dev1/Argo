@@ -65,12 +65,17 @@ describe("host-aware sandbox", () => {
     const second = fakeBoxliteProvider();
     const sandbox = new HostAwareSandbox(shared, new DesktopSandboxProvider(), async () => false, {
       provider: second,
-      ownerIds: new Set(["listed"]),
+      ids: new Set(["listed", "one-computer"]),
     });
     const request = { botId: "home", homePath: "/unused" };
 
     expect(await sandbox.provisionKind("listed")).toBe("boxlite");
     expect(await sandbox.provisionKind("someone")).toBe("fake");
+    // One listed computer moves without its owner's others.
+    expect(await sandbox.provisionKind("someone", "one-computer")).toBe("boxlite");
+    expect(await sandbox.provisionKind("someone", "another")).toBe("fake");
+    const single = { ...request, ownerId: "someone", computerId: "one-computer" };
+    expect((await sandbox.provision(single, ctx)).kind).toBe("boxlite");
     // The owner decides, not whoever is using the computer.
     const other = await sandbox.provision({ ...request, ownerId: "someone" }, ctx);
     expect(other.kind).toBe("fake");
