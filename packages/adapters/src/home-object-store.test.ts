@@ -6,7 +6,7 @@ import type { PortableFile, SandboxProvider, StreamedPortableFile } from "@argo/
 import { WorkspaceTooLargeError } from "@argo/adapter-kit";
 import type { PrismaClient, SpaceKeyRecord, SpaceKeyStore } from "@argo/db";
 import { ContentDecryptionError, ContentKeyRing, LocalKeyProvider } from "@argo/db";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkpointComputerWorkspace, restoreComputerWorkspace } from "./computer-workspace.js";
 import { LocalAgentHomeStore, SET_ASIDE_MS } from "./home.js";
 import {
@@ -208,6 +208,46 @@ describe("ObjectAgentHomeStore", () => {
         code: "ENOENT",
       });
     }
+  });
+
+  it("shares one queued save between bots that finish while another save is uploading", async () => {
+    const { root, store, storage, rows, otherHost } = await setup();
+    rows[0]!.kind = "docker";
+    const home = path.join(root, "homes", "bot-1");
+    await mkdir(home, { recursive: true });
+    await writeFile(path.join(home, "a.txt"), "first");
+    const put = vi.spyOn(storage, "put");
+    let finishUpload = () => {};
+    const uploading = new Promise<void>((resolve) => {
+      put.mockImplementationOnce(async (key, body) => {
+        await MemoryObjectStorage.prototype.put.call(storage, key, body);
+        resolve();
+        await new Promise<void>((done) => {
+          finishUpload = done;
+        });
+      });
+    });
+
+    const first = store.revise("bot-1");
+    await uploading;
+    await writeFile(path.join(home, "a.txt"), "second");
+    const second = store.revise("bot-1");
+    await writeFile(path.join(home, "b.txt"), "third");
+    const third = store.revise("bot-1");
+    finishUpload();
+
+    expect(await second).not.toBe(await first);
+    expect(await third).toBe(await second);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(await exported(await otherHost(), "bot-1")).toEqual({
+      "a.txt": "second",
+      "b.txt": "third",
+    });
+
+    // A save that failed is not handed to the next caller.
+    put.mockRejectedValueOnce(new Error("bucket unavailable"));
+    await expect(store.revise("bot-1")).rejects.toThrow("bucket unavailable");
+    await expect(store.revise("bot-1")).resolves.toMatch(/^rev-/);
   });
 
   it("saves without moving the computer's updatedAt, which lifecycle claims fence on", async () => {

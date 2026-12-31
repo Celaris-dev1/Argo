@@ -269,6 +269,48 @@ describe("provider-neutral computer workspace", () => {
     },
   );
 
+  it.each(["dedicated", "team"])(
+    "never holds a %s run open while its mounted Docker home uploads",
+    async (scope) => {
+      const root = await mkdtemp(path.join(tmpdir(), "argo-workspace-mounted-"));
+      roots.push(root);
+      const home = new LocalAgentHomeStore(root);
+      let finishUpload = (_revision: string) => {};
+      const revise = vi.spyOn(home, "revise").mockReturnValue(
+        new Promise<string>((resolve) => {
+          finishUpload = resolve;
+        }),
+      );
+      const updateMany = vi.fn(async () => ({ count: 1 }));
+      const findFirst = async () => ({
+        state: "running",
+        restorePending: false,
+        screenGeneration: 0,
+      });
+
+      await checkpointRunComputerWorkspace(
+        {
+          sandbox: new FakeSandboxProvider(),
+          home,
+          prisma: { computer: { findFirst, updateMany } } as never,
+        },
+        { id: "computer-1", homeKey: "bot-1", scope, spaceId: "workspace" },
+        { id: "computer-1", botId: "bot-1", kind: "docker", providerRef: "container" },
+        context,
+      );
+      await vi.waitFor(() => expect(revise).toHaveBeenCalledWith("bot-1"));
+      expect(updateMany).not.toHaveBeenCalled();
+
+      finishUpload("rev-2");
+      await vi.waitFor(() =>
+        expect(updateMany).toHaveBeenCalledWith({
+          where: { id: "computer-1" },
+          data: { homeRevision: "rev-2", homeRevisionAt: expect.any(Date) },
+        }),
+      );
+    },
+  );
+
   it("restores a checkpoint into a replacement provider machine", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "argo-workspace-store-"));
     roots.push(root);

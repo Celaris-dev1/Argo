@@ -119,6 +119,8 @@ export function isHomeConflictError(error: unknown): boolean {
 export class ObjectAgentHomeStore extends LocalAgentHomeStore {
   /** Exports in progress per home, which eviction waits out. */
   private readonly readers = new Map<string, number>();
+  /** Saves of the cached copy that are queued but have not read any files yet. */
+  private readonly waitingSaves = new Map<string, Promise<string>>();
 
   constructor(
     root: string,
@@ -230,14 +232,23 @@ export class ObjectAgentHomeStore extends LocalAgentHomeStore {
    * the cache is missing or older than the stored revision, so a stale or empty copy never
    * replaces a newer one, even if another host saves while this one packs.
    */
-  override async revise(botId: string): Promise<string> {
-    return this.withBotWrite(botId, async () => {
+  override revise(botId: string): Promise<string> {
+    // Bots sharing a computer often finish together. A save that has not started yet will also
+    // hold their latest files, so they share it instead of each uploading the whole home in turn.
+    const waiting = this.waitingSaves.get(botId);
+    if (waiting) return waiting;
+    const save = this.withBotWrite(botId, async () => {
+      this.waitingSaves.delete(botId);
       const { stored, local } = await this.loadCacheRevision(botId);
       const base = stored?.revision ?? null;
       if (base && (local !== base || !(await this.hasCache(botId))))
         throw new CachedHomeStaleError();
       return (await this.upload(botId, { base })).revision;
+    }).finally(() => {
+      if (this.waitingSaves.get(botId) === save) this.waitingSaves.delete(botId);
     });
+    this.waitingSaves.set(botId, save);
+    return save;
   }
 
   /**
