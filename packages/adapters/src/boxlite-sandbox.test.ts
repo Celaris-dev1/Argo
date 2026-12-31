@@ -207,6 +207,23 @@ describe("BoxLite computers", () => {
     );
   });
 
+  it("saves a file too large for a single read by a bot", async () => {
+    const { provider, computer } = await start();
+    const content = Buffer.alloc(65 * 1024 * 1024, 7);
+    content[content.length - 1] = 1;
+    await provider.writeFile(computer, { path: "big.bin", content }, ctx);
+    await provider.writeFile(computer, { path: "small.txt", content: Buffer.from("s") }, ctx);
+
+    const saved = new Map<string, Uint8Array>();
+    for await (const file of provider.exportWorkspace(computer, ctx))
+      saved.set(file.path, file.content);
+    expect([...saved.keys()].sort()).toEqual(["big.bin", "small.txt"]);
+    expect(Buffer.compare(saved.get("big.bin")!, content)).toBe(0);
+    await expect(provider.readFile(computer, "big.bin", ctx)).rejects.toThrow(
+      "computer file exceeds",
+    );
+  });
+
   it("reads the file a symbolic link points at, and reports a missing one", async () => {
     const { boxlite, provider, computer } = await start();
     const content = new TextEncoder().encode("target");

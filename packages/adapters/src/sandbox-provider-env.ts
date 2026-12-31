@@ -41,6 +41,28 @@ export function resolveSandboxProvider(source: NodeJS.ProcessEnv = process.env):
   return requested;
 }
 
+/**
+ * `SANDBOX_PROVIDER_FOR_USERS=boxlite:USER_ID,USER_ID`. An empty list starts nothing new there but
+ * still reaches computers already on that provider. Ignored when the provider has no key.
+ */
+export function sandboxProviderForUsers(
+  source: NodeJS.ProcessEnv,
+): { kind: string; userIds: string[] } | undefined {
+  const value = optional(source.SANDBOX_PROVIDER_FOR_USERS);
+  if (!value) return undefined;
+  const [kind = "", ids = ""] = value.split(":").map((part) => part.trim());
+  if (!kind || resolveSandboxProvider({ ...source, SANDBOX_PROVIDER: kind }) === "none") {
+    return undefined;
+  }
+  return {
+    kind,
+    userIds: ids
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+  };
+}
+
 export function sandboxProviderOptionsFromEnv(
   source: NodeJS.ProcessEnv = process.env,
 ): Pick<
@@ -66,6 +88,7 @@ export function sandboxProviderOptionsFromEnv(
   | "boxdApiKey"
   | "boxdOrg"
   | "boxliteApiKey"
+  | "forUsers"
   | "kubernetesNamespace"
   | "kubernetesRuntimeClassName"
   | "kubernetesComputerImage"
@@ -107,6 +130,7 @@ export function sandboxProviderOptionsFromEnv(
     boxdApiKey: optional(source.BOXD_API_KEY),
     boxdOrg: optional(source.BOXD_ORG),
     boxliteApiKey: optional(source.BOXLITE_API_KEY),
+    forUsers: sandboxProviderForUsers(source),
     kubernetesNamespace: optional(source.KUBERNETES_SANDBOX_NAMESPACE),
     kubernetesRuntimeClassName: optional(source.KUBERNETES_SANDBOX_RUNTIME_CLASS_NAME),
     kubernetesComputerImage: optional(source.KUBERNETES_SANDBOX_COMPUTER_IMAGE),

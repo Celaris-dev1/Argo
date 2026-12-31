@@ -25,7 +25,6 @@ import { boundedSandboxCommandTimeoutMs } from "@argo/core";
 import { getLogger } from "@argo/logging";
 import { z } from "zod";
 import { normalizeWorkspacePath, shellQuote, workspacePath } from "./computer-support.js";
-import { PORTABLE_TRANSFER_BATCH_BYTES } from "./computer-workspace.js";
 import { encodeTarEntry, TarReader } from "./kubernetes-sandbox.js";
 import {
   INSTALL_LINUX_BROWSER,
@@ -65,9 +64,13 @@ const COMMAND_WAIT_MS = 20_000;
 const MAX_REPLY_BYTES = 10 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = MAX_REPLY_BYTES - 1024;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
+/** One saved file; anything over a transfer batch is read alone, so only one is in memory. */
+const MAX_SAVED_FILE_BYTES = 256 * 1024 * 1024;
 /** BoxLite refuses request bodies over 32 MiB. */
 const UPLOAD_BYTES = 16 * 1024 * 1024;
 const UPLOAD_FILES = 500;
+/** Bounds the command line that names a bundle's files. */
+const BUNDLE_PATH_BYTES = 256 * 1024;
 /** Bounds a base checkpoint build: a fresh box, the desktop install, and the save. */
 const CHECKPOINT_BUILD_TIMEOUT_MS = 30 * 60_000;
 /** How long a process waits before building again after a failed build. */
@@ -448,32 +451,67 @@ export class BoxliteSandboxProvider implements SandboxProvider {
     );
     if (limits && files.length > limits.maxFiles) throw new WorkspaceTooLargeError("files");
     const bytes = files.reduce((total, file) => total + file.size, 0);
-    if (files.some((file) => file.size > MAX_FILE_BYTES) || (limits && bytes > limits.maxBytes)) {
+    if (
+      files.some((file) => file.size > MAX_SAVED_FILE_BYTES) ||
+      (limits && bytes > limits.maxBytes)
+    ) {
       throw new WorkspaceTooLargeError("bytes");
     }
     let batch: typeof files = [];
     let batchBytes = 0;
-    const flush = async () => {
-      const read = await Promise.all(
-        batch.map(async ({ path, executable }) => {
-          const target = workspacePath(WORKSPACE, path);
-          const content = await this.download(id, target, MAX_FILE_BYTES, context.signal);
-          // Undefined when the file was removed since the listing.
-          return content && { path, executable, content };
-        }),
-      );
-      batch = [];
-      batchBytes = 0;
-      return read.filter((file) => file !== undefined);
-    };
+    let pathBytes = 0;
     for (const file of files) {
-      if (batch.length >= 4 || batchBytes + file.size > PORTABLE_TRANSFER_BATCH_BYTES) {
-        yield* await flush();
+      const length = Buffer.byteLength(file.path) + 1;
+      if (
+        batch.length &&
+        (batch.length >= UPLOAD_FILES ||
+          batchBytes + file.size > UPLOAD_BYTES ||
+          pathBytes + length > BUNDLE_PATH_BYTES)
+      ) {
+        yield* await this.downloadBundle(id, batch, context.signal);
+        batch = [];
+        batchBytes = 0;
+        pathBytes = 0;
       }
       batch.push(file);
       batchBytes += file.size;
+      pathBytes += length;
     }
-    yield* await flush();
+    if (batch.length) yield* await this.downloadBundle(id, batch, context.signal);
+  }
+
+  /** Reads workspace files in one request. Files removed since the listing are left out. */
+  private async downloadBundle(
+    id: string,
+    files: { path: string; executable: boolean }[],
+    signal: AbortSignal,
+  ): Promise<PortableFile[]> {
+    if (files.length === 1) {
+      const { path, executable } = files[0]!;
+      const target = workspacePath(WORKSPACE, path);
+      const content = await this.download(id, target, MAX_SAVED_FILE_BYTES, signal);
+      return content ? [{ path, executable, content }] : [];
+    }
+    const directory = `${UPLOADS}/${randomUUID()}`;
+    const bundle = `${directory}/bundle.tar`;
+    try {
+      const packed = await this.run(
+        id,
+        ["bash", "-c", PACK_BUNDLE, "argo", bundle, ...files.map(({ path }) => path)],
+        { timeoutMs: LIST_TIMEOUT_MS, signal },
+      );
+      if (packed.exitCode !== 0) {
+        throw new Error(`could not read computer files (${commandFailure(packed)})`);
+      }
+      const content = await this.download(id, bundle, MAX_SAVED_FILE_BYTES, signal);
+      if (!content) throw new Error("could not read computer files (no bundle)");
+      const reader = new TarReader(MAX_SAVED_FILE_BYTES);
+      const read = reader.push(Buffer.from(content.buffer, content.byteOffset, content.byteLength));
+      reader.finish();
+      return read;
+    } finally {
+      await this.removeTransfer(id, directory);
+    }
   }
 
   async importWorkspace(
@@ -798,13 +836,18 @@ export class BoxliteSandboxProvider implements SandboxProvider {
           throw new Error(`could not write computer file (${commandFailure(joined)})`);
         }
       } finally {
-        await this.run(id, ["rm", "-rf", "--", `${UPLOADS}/${upload}`], {
-          cwd: HOME,
-          timeoutMs: LIST_TIMEOUT_MS,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        }).catch(() => undefined);
+        await this.removeTransfer(id, `${UPLOADS}/${upload}`);
       }
     }
+  }
+
+  /** Clears a transfer's working files, even after the transfer was aborted. */
+  private async removeTransfer(id: string, directory: string) {
+    await this.run(id, ["rm", "-rf", "--", directory], {
+      cwd: HOME,
+      timeoutMs: LIST_TIMEOUT_MS,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }).catch(() => undefined);
   }
 
   private async extract(id: string, directory: string, files: PortableFile[], signal: AbortSignal) {
@@ -1179,4 +1222,15 @@ const JOIN_UPLOAD = [
   'for ((part = 0; part < $2; part++)); do cat -- "$1/$part"; done >"$1/whole"',
   'chmod "$4" -- "$1/whole"',
   'mv -fT -- "$1/whole" "$3"',
+].join("\n");
+
+/** `BUNDLE PATH...`: packs the workspace files that still exist into one archive. */
+const PACK_BUNDLE = [
+  "bundle=$1",
+  "shift",
+  'mkdir -p -- "$(dirname -- "$bundle")" || exit 2',
+  `for path; do if [ -f "$path" ] && [ ! -L "$path" ]; then printf '%s\\0' "$path"; fi; done |`,
+  '  tar --create --format=posix --null --verbatim-files-from --files-from=- --file="$bundle"',
+  // 1 means a file changed while it was read; the bundle still holds it.
+  '[ "$?" -le 1 ]',
 ].join("\n");

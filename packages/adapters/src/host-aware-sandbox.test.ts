@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ComputerRef, SandboxProvider } from "@argo/adapter-kit";
 import type { PrismaClient } from "@argo/db";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { fakeBoxliteProvider } from "./boxlite-sandbox.test-support.js";
 import { ComputerBrowserProvider } from "./computer-browser.js";
 import { DesktopSandboxProvider } from "./desktop-sandbox.js";
 import { DockerSandboxProvider } from "./docker-sandbox.js";
@@ -57,6 +58,36 @@ describe("host-aware sandbox", () => {
     };
     await expect(attempt()).rejects.toThrow("disabled");
     expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("starts only the listed owners' computers on the second provider", async () => {
+    const shared = new FakeSandboxProvider();
+    const second = fakeBoxliteProvider();
+    const sandbox = new HostAwareSandbox(shared, new DesktopSandboxProvider(), async () => false, {
+      provider: second,
+      ownerIds: new Set(["listed"]),
+    });
+    const request = { botId: "home", homePath: "/unused" };
+
+    expect(await sandbox.provisionKind("listed")).toBe("boxlite");
+    expect(await sandbox.provisionKind("someone")).toBe("fake");
+    // The owner decides, not whoever is using the computer.
+    const other = await sandbox.provision({ ...request, ownerId: "someone" }, ctx);
+    expect(other.kind).toBe("fake");
+    expect(await sandbox.isRunning(other, ctx)).toBe(await shared.isRunning(other, ctx));
+
+    const moved = await sandbox.provision(
+      { ...request, ownerId: "listed", providerRef: other.providerRef, providerKind: "fake" },
+      ctx,
+    );
+    // A reference from another provider means nothing here, so this is a new computer.
+    expect(moved).toMatchObject({ kind: "boxlite", fresh: true });
+    expect(moved.providerRef).not.toBe(other.providerRef);
+    expect(await sandbox.isRunning(moved, ctx)).toBe(true);
+    expect(sandbox.billsWhileRunning(moved)).toBe(true);
+    expect(sandbox.billsWhileRunning(other)).toBe(false);
+    await sandbox.writeFile(moved, { path: "a.txt", content: Buffer.from("a") }, ctx);
+    expect(Buffer.from(await second.readFile(moved, "a.txt", ctx)).toString()).toBe("a");
   });
 
   it("exposes and routes page commands through the production Docker wrapper", async () => {

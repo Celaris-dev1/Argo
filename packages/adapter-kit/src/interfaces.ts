@@ -133,6 +133,8 @@ export interface SandboxProvider {
        * reports it gone instead, so the newer save wins.
        */
       savedAt?: Date;
+      /** The computer's owner, for deployments that choose a provider per person. */
+      ownerId?: string;
     },
     context: AdapterContext,
   ): Promise<ComputerRef>;
@@ -140,7 +142,7 @@ export interface SandboxProvider {
    * The kind provision() would return now, without starting anything. Only providers that
    * choose between kinds at provision time implement it.
    */
-  provisionKind?(): Promise<ComputerRef["kind"]>;
+  provisionKind?(ownerId?: string): Promise<ComputerRef["kind"]>;
   /**
    * Read-only probe that never starts or resumes anything. Resolves true only when the provider
    * reports this exact reference running, and false only when it reports it not running or gone;

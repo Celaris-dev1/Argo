@@ -22,6 +22,12 @@ import { HostComputerSandbox } from "./host-computer-sandbox.js";
 import type { SandboxProviderOptions } from "./sandbox-factory.js";
 import { createSandboxProvider } from "./sandbox-factory.js";
 
+/** A second provider that serves only the computers of the listed owners. */
+export interface OwnerSandbox {
+  provider: SandboxProvider;
+  ownerIds: ReadonlySet<string>;
+}
+
 export function sandboxKindForBot(envKind: string, computerHost: string | null | undefined) {
   if (envKind === "docker" && computerHost === "this-mac") return "desktop";
   return envKind;
@@ -71,6 +77,10 @@ export async function createRunSandbox(
       });
       return settings?.computerHost === "this-mac";
     },
+    opts.forUsers && {
+      provider: await createSandboxProvider(opts.forUsers.kind, opts),
+      ownerIds: new Set(opts.forUsers.userIds),
+    },
   );
 }
 
@@ -81,6 +91,7 @@ export class HostAwareSandbox implements SandboxProvider {
     private readonly isolated: SandboxProvider,
     private readonly host: SandboxProvider,
     private readonly hostEnabled: () => Promise<boolean>,
+    private readonly forOwners?: OwnerSandbox,
   ) {
     if (isolated.pageBrowser || host.pageBrowser) {
       this.pageBrowser = (computer, request, context) => {
@@ -109,11 +120,20 @@ export class HostAwareSandbox implements SandboxProvider {
   }
 
   private route(computer: Pick<ComputerRef, "kind">) {
-    return computer.kind === "desktop" ? this.host : this.isolated;
+    if (computer.kind === "desktop") return this.host;
+    if (computer.kind === this.forOwners?.provider.describe().id) return this.forOwners.provider;
+    return this.isolated;
   }
 
-  async provisionKind() {
-    const provider = (await this.hostEnabled()) ? this.host : this.isolated;
+  /** The provider an owner's computer starts on now. A running computer stays where it is. */
+  private async choose(ownerId: string | undefined) {
+    if (await this.hostEnabled()) return this.host;
+    if (ownerId && this.forOwners?.ownerIds.has(ownerId)) return this.forOwners.provider;
+    return this.isolated;
+  }
+
+  async provisionKind(ownerId?: string) {
+    const provider = await this.choose(ownerId);
     return provider.describe().id as ComputerRef["kind"];
   }
 
@@ -123,10 +143,12 @@ export class HostAwareSandbox implements SandboxProvider {
       homePath: string;
       providerRef?: string;
       providerKind?: ComputerRef["kind"];
+      savedAt?: Date;
+      ownerId?: string;
     },
     context: AdapterContext,
   ) {
-    const provider = (await this.hostEnabled()) ? this.host : this.isolated;
+    const provider = await this.choose(request.ownerId);
     const providerKind = provider.describe().id;
     return provider.provision(
       {
@@ -138,7 +160,8 @@ export class HostAwareSandbox implements SandboxProvider {
   }
 
   async isRunning(computer: ComputerRef, context: AdapterContext): Promise<boolean> {
-    const provider = (await this.hostEnabled()) ? this.host : this.isolated;
+    if ((await this.hostEnabled()) !== (computer.kind === "desktop")) return false;
+    const provider = this.route(computer);
     if (provider.describe().id !== computer.kind) return false;
     return provider.isRunning?.(computer, context) ?? false;
   }

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { resolveSandboxProvider, sandboxProviderOptionsFromEnv } from "./sandbox-provider-env.js";
+import {
+  resolveSandboxProvider,
+  sandboxProviderForUsers,
+  sandboxProviderOptionsFromEnv,
+} from "./sandbox-provider-env.js";
 
 describe("resolveSandboxProvider", () => {
   it("defaults to docker", () => {
@@ -210,5 +214,25 @@ describe("sandboxProviderOptionsFromEnv", () => {
         KUBERNETES_SANDBOX_HOME_COLOCATE_LABELS: '{"app":"api"}',
       }).kubernetesHomeClaim,
     ).toBeUndefined();
+  });
+});
+
+describe("sandboxProviderForUsers", () => {
+  const key = { BOXLITE_API_KEY: "test-key" };
+
+  it("reads a provider and its people", () => {
+    expect(
+      sandboxProviderForUsers({ ...key, SANDBOX_PROVIDER_FOR_USERS: " boxlite: ann , bob," }),
+    ).toEqual({ kind: "boxlite", userIds: ["ann", "bob"] });
+    // Nobody new starts there, but its existing computers stay reachable.
+    expect(sandboxProviderForUsers({ ...key, SANDBOX_PROVIDER_FOR_USERS: "boxlite" })).toEqual({
+      kind: "boxlite",
+      userIds: [],
+    });
+  });
+
+  it("is off when unset or when the provider has no key", () => {
+    expect(sandboxProviderForUsers(key)).toBeUndefined();
+    expect(sandboxProviderForUsers({ SANDBOX_PROVIDER_FOR_USERS: "boxlite:ann" })).toBeUndefined();
   });
 });
