@@ -6,6 +6,7 @@ import type { AdapterContext, JobPublisher } from "@argo/adapter-kit";
 import type { PrismaClient, ThreadEvents } from "@argo/db";
 import { asSystem, createDb, provisionMessagingIdentity, runAsSystem } from "@argo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { fakeBoxliteProvider } from "./boxlite-sandbox.test-support.js";
 import { sleepComputerIfIdle } from "./computer-idle.js";
 import {
   acquireComputerExecutionLease,
@@ -18,8 +19,10 @@ import {
 } from "./computer-lifecycle.js";
 import { toComputerRef } from "./computer-support.js";
 import { checkpointAndStopComputer, checkpointRunComputerWorkspace } from "./computer-workspace.js";
+import { DesktopSandboxProvider } from "./desktop-sandbox.js";
 import { FakeSandboxProvider } from "./fake-sandbox.js";
 import { LocalAgentHomeStore } from "./home.js";
+import { HostAwareSandbox } from "./host-aware-sandbox.js";
 import { takeoverContinuePlan } from "./takeover-resume.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -57,6 +60,77 @@ describePostgres("Team Computer takeover recovery (PostgreSQL)", () => {
   });
 
   afterAll(async () => close?.());
+
+  it("moves a listed owner's computer to the second provider and back with its files", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "argo-move-"));
+    const ownerIds = new Set<string>();
+    const sandbox = new HostAwareSandbox(
+      new FakeSandboxProvider(),
+      new DesktopSandboxProvider(),
+      async () => false,
+      { provider: fakeBoxliteProvider(), ownerIds },
+    );
+    const deps = {
+      prisma,
+      sandbox,
+      home: new LocalAgentHomeStore(dataDir),
+      jobs: { enqueue: vi.fn(), cancel: vi.fn() } as unknown as JobPublisher,
+      events: { append: vi.fn() } as unknown as ThreadEvents,
+      dataDir,
+    };
+    const context = {
+      operationId: "move",
+      traceId: "move",
+      spaceId: identity.spaceId,
+      userId: identity.userId,
+      botId: identity.botId,
+      signal: new AbortController().signal,
+    } satisfies AdapterContext;
+    const row = () => prisma.computer.findUniqueOrThrow({ where: { id: computerId } });
+    const start = () => provisionComputer(deps, computerId, context);
+    const stop = async () => {
+      await prisma.computer.update({ where: { id: computerId }, data: { state: "suspending" } });
+      await checkpointAndStopComputer(deps, await row(), toComputerRef(await row()), context);
+      await prisma.computer.update({ where: { id: computerId }, data: { state: "suspended" } });
+    };
+    const write = async (name: string, content: string) =>
+      sandbox.writeFile(
+        toComputerRef(await row()),
+        { path: name, content: Buffer.from(content), executable: name.endsWith(".sh") },
+        context,
+      );
+    const read = async (name: string) =>
+      Buffer.from(await sandbox.readFile(toComputerRef(await row()), name, context)).toString();
+    try {
+      await prisma.computer.update({
+        where: { id: computerId },
+        data: { kind: "fake", state: "stopped", providerRef: null, restorePending: false },
+      });
+      await start();
+      await write("notes/a b.txt", "first");
+      await write("run.sh", "echo hi");
+
+      // A running computer stays where it is until it next sleeps.
+      ownerIds.add((await row()).userId);
+      expect((await start()).kind).toBe("fake");
+      await stop();
+      expect((await start()).kind).toBe("boxlite");
+      expect(await row()).toMatchObject({ kind: "boxlite", state: "running" });
+      expect([await read("notes/a b.txt"), await read("run.sh")]).toEqual(["first", "echo hi"]);
+
+      await write("notes/a b.txt", "second");
+      await stop();
+      expect((await start()).kind).toBe("boxlite");
+      expect(await read("notes/a b.txt")).toBe("second");
+
+      ownerIds.clear();
+      await stop();
+      expect((await start()).kind).toBe("fake");
+      expect([await read("notes/a b.txt"), await read("run.sh")]).toEqual(["second", "echo hi"]);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
 
   it.each([
     "update",

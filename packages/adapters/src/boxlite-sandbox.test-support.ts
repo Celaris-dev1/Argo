@@ -238,6 +238,17 @@ export class FakeBoxlite {
         );
         box.files.set(target, { content, executable: mode === "700" });
       }
+      if (script.includes("--files-from")) {
+        const [bundle, ...paths] = parameters as [string, ...string[]];
+        const content = Buffer.concat([
+          ...paths.flatMap((path) => {
+            const file = box.files.get(`${BOXLITE_WORKSPACE}/${path}`);
+            return file ? [...encodeTarEntry(path, file.content, file.executable)] : [];
+          }),
+          Buffer.alloc(1024),
+        ]);
+        box.files.set(bundle, { content, executable: false });
+      }
       // The other scripts are setup the fake has no state for.
       return {};
     }

@@ -289,7 +289,7 @@ export async function provisionComputer(
   }
 
   // A computer that bills starts only while its organization has allowance left this month.
-  const startKind = (await deps.sandbox.provisionKind?.()) ?? existing.kind;
+  const startKind = (await deps.sandbox.provisionKind?.(existing.userId)) ?? existing.kind;
   if (await sandboxAllowanceUsedUp(deps, { spaceId: existing.spaceId, kind: startKind }))
     throw new SandboxAllowanceUsedError();
 
@@ -424,7 +424,9 @@ export async function provisionComputer(
     await cache?.forgetMissingCache(existing.homeKey);
     const hydrated =
       cache !== undefined &&
-      mountsServerHome((await deps.sandbox.provisionKind?.()) ?? deps.sandbox.describe().id);
+      mountsServerHome(
+        (await deps.sandbox.provisionKind?.(existing.userId)) ?? deps.sandbox.describe().id,
+      );
     if (hydrated)
       await cache.hydrate(existing.homeKey, {
         keepLiveCache: reconnecting && existing.kind === "docker",
@@ -440,6 +442,7 @@ export async function provisionComputer(
             {
               botId: existing.homeKey,
               homePath,
+              ownerId: existing.userId,
               providerRef: existing.providerRef ?? undefined,
               providerKind: existing.kind as ComputerRef["kind"],
               // A save from an older release has no time; the provider keeps its own state then.

@@ -391,6 +391,13 @@ needs its own token, which the desktop gateway checks. Stopping a computer shuts
 stay, and programs it was running end. BoxLite's own idle stop is off, so Argo decides when a
 computer sleeps.
 
+## A second provider for some people
+
+`SANDBOX_PROVIDER_FOR_USERS=boxlite:USER_ID,USER_ID` keeps the deployment on Docker but runs the
+computers those people own on another provider, with its key set as usual. A computer moves the next
+time it starts after sleeping, from its saved files; programs installed outside its home do not
+come along. To move back, remove the ids but keep `boxlite:` until those computers have slept once.
+
 ## Verify a provider change
 
 After changing provider or keys (from the published-images drop directory that
