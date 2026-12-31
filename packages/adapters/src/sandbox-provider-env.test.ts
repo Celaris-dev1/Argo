@@ -223,11 +223,11 @@ describe("sandboxProviderForUsers", () => {
   it("reads a provider and its people", () => {
     expect(
       sandboxProviderForUsers({ ...key, SANDBOX_PROVIDER_FOR_USERS: " boxlite: ann , bob," }),
-    ).toEqual({ kind: "boxlite", userIds: ["ann", "bob"] });
+    ).toEqual({ kind: "boxlite", ids: ["ann", "bob"] });
     // Nobody new starts there, but its existing computers stay reachable.
     expect(sandboxProviderForUsers({ ...key, SANDBOX_PROVIDER_FOR_USERS: "boxlite" })).toEqual({
       kind: "boxlite",
-      userIds: [],
+      ids: [],
     });
   });
 

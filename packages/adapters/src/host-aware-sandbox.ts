@@ -25,7 +25,8 @@ import { createSandboxProvider } from "./sandbox-factory.js";
 /** A second provider that serves only the computers of the listed owners. */
 export interface OwnerSandbox {
   provider: SandboxProvider;
-  ownerIds: ReadonlySet<string>;
+  /** People whose computers all start there, and single computers that do. */
+  ids: ReadonlySet<string>;
 }
 
 export function sandboxKindForBot(envKind: string, computerHost: string | null | undefined) {
@@ -79,7 +80,7 @@ export async function createRunSandbox(
     },
     opts.forUsers && {
       provider: await createSandboxProvider(opts.forUsers.kind, opts),
-      ownerIds: new Set(opts.forUsers.userIds),
+      ids: new Set(opts.forUsers.ids),
     },
   );
 }
@@ -125,15 +126,16 @@ export class HostAwareSandbox implements SandboxProvider {
     return this.isolated;
   }
 
-  /** The provider an owner's computer starts on now. A running computer stays where it is. */
-  private async choose(ownerId: string | undefined) {
+  /** The provider a computer starts on now. A running computer stays where it is. */
+  private async choose(...ids: (string | undefined)[]) {
     if (await this.hostEnabled()) return this.host;
-    if (ownerId && this.forOwners?.ownerIds.has(ownerId)) return this.forOwners.provider;
+    if (this.forOwners && ids.some((id) => id && this.forOwners?.ids.has(id)))
+      return this.forOwners.provider;
     return this.isolated;
   }
 
-  async provisionKind(ownerId?: string) {
-    const provider = await this.choose(ownerId);
+  async provisionKind(ownerId?: string, computerId?: string) {
+    const provider = await this.choose(ownerId, computerId);
     return provider.describe().id as ComputerRef["kind"];
   }
 
@@ -145,10 +147,11 @@ export class HostAwareSandbox implements SandboxProvider {
       providerKind?: ComputerRef["kind"];
       savedAt?: Date;
       ownerId?: string;
+      computerId?: string;
     },
     context: AdapterContext,
   ) {
-    const provider = await this.choose(request.ownerId);
+    const provider = await this.choose(request.ownerId, request.computerId);
     const providerKind = provider.describe().id;
     return provider.provision(
       {

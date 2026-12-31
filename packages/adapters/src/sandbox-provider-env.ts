@@ -42,12 +42,12 @@ export function resolveSandboxProvider(source: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * `SANDBOX_PROVIDER_FOR_USERS=boxlite:USER_ID,USER_ID`. An empty list starts nothing new there but
+ * `SANDBOX_PROVIDER_FOR_USERS=boxlite:USER_ID,COMPUTER_ID`. An empty list starts nothing new there but
  * still reaches computers already on that provider. Ignored when the provider has no key.
  */
 export function sandboxProviderForUsers(
   source: NodeJS.ProcessEnv,
-): { kind: string; userIds: string[] } | undefined {
+): { kind: string; ids: string[] } | undefined {
   const value = optional(source.SANDBOX_PROVIDER_FOR_USERS);
   if (!value) return undefined;
   const [kind = "", ids = ""] = value.split(":").map((part) => part.trim());
@@ -56,7 +56,7 @@ export function sandboxProviderForUsers(
   }
   return {
     kind,
-    userIds: ids
+    ids: ids
       .split(",")
       .map((id) => id.trim())
       .filter(Boolean),
